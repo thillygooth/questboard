@@ -1,3 +1,22 @@
+## 1.13.0 - 2026-12-27
+
+### Added
+- Selective backup, import, restore, and reset via the Save Data manager.
+- Editable default chores, custom chore descriptions, and weekly/monthly due dates.
+- Per-device UI scale overrides.
+- Responsive kitchen-tablet layout with a single vertical scroll area, sticky header, and larger touch targets.
+
+### Fixed
+- Chore undo now rolls back completions correctly.
+- Dungeon floor progress is persisted per floor.
+- Power-up settings, triggers, and forged rewards work consistently.
+- Daily monster levels stay locked for the day and stale dungeon monsters are cleaned up.
+- Bounty actions validate their handlers, and saved focus-player selection no longer clears on initial load.
+
+### Changed
+- Replaced browser zoom / global CSS scaling with viewport-proportional CSS variables.
+- Epic UI scale is now 150% and header controls collapse into a menu on narrow screens or Epic scale.
+
 # Changelog
 
 ## 1.12.6 - 2026-08-06
