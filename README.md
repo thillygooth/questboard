@@ -38,9 +38,10 @@ Each family member picks a hero and fights a daily monster. Complete chores to d
 | 👤 Solo chores | Personal tasks tracked per player (brush teeth, homework) |
 | 📱 Kids and adults modes | Separate difficulty scaling with easier monsters for kids |
 | 🎮 CRT overlay | Optional scanline filter for retro vibes |
-| 🔍 UI scale | Mini, Heroic, and Epic zoom modes for any screen size |
+| 🔍 UI scale | Mini, Heroic, and Epic proportional UI scale modes, with per-device overrides |
 | 📅 Week start day | Configurable Monday or Sunday weekly reset |
-| 💾 Backup and restore | Export and import save data |
+| 📆 Chore due dates | Pin weekly chores to a day of week and monthly chores to a day of month; edit chore descriptions |
+| 💾 Backup and restore | Selective export, import, and reset of save sections |
 
 📖 **[Full game guide](questboard/DOCS.md)** - hero classes, dungeon mechanics, combat, badges, power-ups, and more.
 

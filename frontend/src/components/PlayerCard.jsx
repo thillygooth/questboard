@@ -49,6 +49,9 @@ function BadgeTooltip({ badge }) {
       className="badge-icon"
       onMouseEnter={() => setVisible(true)}
       onMouseLeave={() => setVisible(false)}
+      onClick={e => { e.stopPropagation(); setVisible(v => !v); }}
+      role="button"
+      aria-label={badge.name}
       style={{ position: 'relative' }}
     >
       {badge.icon}
@@ -62,10 +65,10 @@ function BadgeTooltip({ badge }) {
   );
 }
 
-function PlayerCard({ player, gold, xp, isSelected, onClick, playerDamage, lastHit, streak, monster, prestige, badges, selectedTitleBadge, onSelectTitle, onPrestige, activePowerUps = [], overkillCharge = 0, storedPowerTokens = 0, projectedOverkillRewardId = null, onSetMe }) {
+function PlayerCard({ player, gold, xp, isSelected, onClick, playerDamage, lastHit, streak, monster, monsterLevel, prestige, badges, selectedTitleBadge, onSelectTitle, onPrestige, activePowerUps = [], overkillCharge = 0, storedPowerTokens = 0, projectedOverkillRewardId = null, onSetMe }) {
   const tKey = todayKey();
   const { level: playerLevel } = getLevelFromXP(xp || 0);
-  const m = resolveMonster(monster, player) || dateSeededMonster(player, tKey, playerLevel);
+  const m = resolveMonster(monster, player) || dateSeededMonster(player, tKey, monsterLevel ?? playerLevel);
   const dmg = (playerDamage?.[tKey]) || 0;
   const hp = Math.max(0, Math.min(m.maxHP, m.maxHP - dmg));
   const dead = hp === 0;
@@ -241,9 +244,9 @@ function PlayerCard({ player, gold, xp, isSelected, onClick, playerDamage, lastH
                     src={mc.src}
                     className="monster-idle"
                     style={{
-                      height: mc.dp ?? 48,
+                      height: `calc(var(--sprite-scale) * ${mc.dp ?? 48}px)`,
                       width: 'auto',
-                      maxWidth: (mc.dp ?? 48) * 1.6,
+                      maxWidth: `calc(var(--sprite-scale) * ${(mc.dp ?? 48) * 1.6}px)`,
                       imageRendering: 'pixelated',
                       display: 'block',
                       margin: '0 auto',

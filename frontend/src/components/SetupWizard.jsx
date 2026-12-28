@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ALL_CHORES, REWARDS, POWER_UPS, DEFAULT_POWER_UP_SETTINGS, TRIGGER_TYPES, DURATION_OPTIONS, CLASSES } from '../data';
 import { dateKeyToInputValue, inputValueToDateKey } from '../logic';
+import { DEVICE_SCALES, getDeviceScale, saveDeviceScale } from '../deviceScale';
 import TileSprite from './TileSprite';
 
 const ICON_CHOICES = [
@@ -41,7 +42,7 @@ const TAB_LABELS = { party: 'Party', quests: 'Quests', rewards: 'Rewards', power
 const UI_SCALES = [
   { id: 'mini',   label: 'Mini',   desc: '100%' },
   { id: 'heroic', label: 'Heroic', desc: '125%' },
-  { id: 'epic',   label: 'Epic',   desc: '175%' },
+  { id: 'epic',   label: 'Epic',   desc: '150%' },
 ];
 
 function makeNewPlayer(existingPlayers = []) {
@@ -65,56 +66,66 @@ const S = {
   overlay: {
     position: 'fixed', inset: 0, background: 'rgba(5,5,18,0.97)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    zIndex: 200, fontFamily: 'inherit',
+    padding: 'max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left))',
+    zIndex: 200, fontFamily: 'inherit', touchAction: 'pan-y',
   },
   card: {
     background: '#13132a', border: '2px solid #3a3a6e',
-    borderRadius: 4, width: '100%', maxWidth: 560,
-    maxHeight: '90vh', display: 'flex', flexDirection: 'column',
+    borderRadius: 4, width: 'min(700px, 100%)',
+    maxHeight: 'calc(100dvh - 16px)', display: 'flex', flexDirection: 'column',
     overflow: 'hidden', boxShadow: '0 8px 40px rgba(0,0,0,0.8)',
   },
   header: {
-    padding: '16px 20px 12px', borderBottom: '1px solid #2a2a4a',
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    padding: 'clamp(8px, 1.2vh, 16px) clamp(12px, 1.6vw, 20px) clamp(6px, 1vh, 12px)', borderBottom: '1px solid #2a2a4a',
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp)',
   },
-  title: { color: '#f5c870', fontSize: 15, fontWeight: 'bold', letterSpacing: 1 },
-  stepIndicator: { color: '#5a5a8a', fontSize: 11 },
-  body: { flex: 1, overflowY: 'auto', padding: '20px' },
+  title: { color: '#f5c870', fontSize: 'var(--fs-lg)', fontWeight: 'bold', letterSpacing: 1 },
+  stepIndicator: { color: '#5a5a8a', fontSize: 'var(--fs-xs)' },
+  body: {
+    flex: 1, overflowY: 'auto', overflowX: 'hidden',
+    WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain',
+    touchAction: 'pan-y', padding: 'clamp(10px, 1.6vw, 20px)',
+  },
   footer: {
-    padding: '12px 20px', borderTop: '1px solid #2a2a4a',
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+    padding: 'clamp(8px, 1.2vh, 12px) clamp(12px, 1.6vw, 20px)', borderTop: '1px solid #2a2a4a',
+    display: 'flex', flexWrap: 'wrap', gap: 'var(--sp)', justifyContent: 'space-between', alignItems: 'center',
   },
   btn: {
     background: '#2a2a4e', border: '1px solid #4a4a7e', color: '#c8d0e0',
-    padding: '8px 20px', cursor: 'pointer', fontSize: 12, letterSpacing: 1,
+    padding: '8px 20px', cursor: 'pointer', fontSize: 'var(--fs-sm)', letterSpacing: 1,
+    minHeight: 'var(--touch-min)', touchAction: 'manipulation',
   },
   btnPrimary: {
     background: '#4a3a0a', border: '1px solid #f5c870', color: '#f5c870',
-    padding: '8px 20px', cursor: 'pointer', fontSize: 12, letterSpacing: 1,
+    padding: '8px 20px', cursor: 'pointer', fontSize: 'var(--fs-sm)', letterSpacing: 1,
+    minHeight: 'var(--touch-min)', touchAction: 'manipulation',
   },
   btnDisabled: {
     background: '#1a1a2e', border: '1px solid #3a3a5e', color: '#4a4a7a',
-    padding: '8px 20px', cursor: 'default', fontSize: 12, letterSpacing: 1,
+    padding: '8px 20px', cursor: 'default', fontSize: 'var(--fs-sm)', letterSpacing: 1,
+    minHeight: 'var(--touch-min)',
   },
   btnDanger: {
     background: '#3a1a1a', border: '1px solid #8a3a3a', color: '#c08080',
-    padding: '8px 20px', cursor: 'pointer', fontSize: 12, letterSpacing: 1,
+    padding: '8px 20px', cursor: 'pointer', fontSize: 'var(--fs-sm)', letterSpacing: 1,
+    minHeight: 'var(--touch-min)', touchAction: 'manipulation',
   },
   input: {
     background: '#0d0d20', border: '1px solid #3a3a6e', color: '#c8d0e0',
-    padding: '8px 12px', fontSize: 13, width: '100%', boxSizing: 'border-box',
+    padding: '8px 12px', fontSize: 'var(--fs-md)', width: '100%', boxSizing: 'border-box',
+    minHeight: 'var(--touch-min)',
   },
-  label: { color: '#8a8aaa', fontSize: 11, marginBottom: 6, display: 'block', letterSpacing: 1 },
-  h2: { color: '#c8d0e0', fontSize: 16, margin: '0 0 16px', fontWeight: 'bold' },
-  p: { color: '#7a7a9a', fontSize: 12, lineHeight: 1.6, margin: '0 0 16px' },
+  label: { color: '#8a8aaa', fontSize: 'var(--fs-xs)', marginBottom: 6, display: 'block', letterSpacing: 1 },
+  h2: { color: '#c8d0e0', fontSize: 'var(--fs-lg)', margin: '0 0 16px', fontWeight: 'bold' },
+  p: { color: '#7a7a9a', fontSize: 'var(--fs-sm)', lineHeight: 1.6, margin: '0 0 16px' },
 };
 
 // ── Step 0: Welcome ───────────────────────────────────────────────────────────
 function StepWelcome({ onNext }) {
   return (
     <div style={{ textAlign: 'center', padding: '20px 0' }}>
-      <div style={{ fontSize: 48, marginBottom: 8 }}>⚔</div>
-      <div style={{ color: '#f5c870', fontSize: 22, fontWeight: 'bold', marginBottom: 8 }}>QUESTBOARD</div>
+      <div style={{ fontSize: 'var(--fs-2xl)', marginBottom: 8 }}>⚔</div>
+      <div style={{ color: '#f5c870', fontSize: 'var(--fs-xl)', fontWeight: 'bold', marginBottom: 8 }}>QUESTBOARD</div>
       <p style={{ ...S.p, maxWidth: 360, margin: '0 auto 24px' }}>
         Turn household chores into a pixel art RPG adventure. Each family member gets a hero and fights a monster every day  -  complete chores to deal damage and earn gold.
       </p>
@@ -135,7 +146,7 @@ function StepPlayerCount({ current, onSelect }) {
             key={n}
             style={{
               ...(n === current ? S.btnPrimary : S.btn),
-              flex: '1 1 60px', fontSize: 20, padding: '16px 8px',
+              flex: '1 1 60px', fontSize: 'var(--fs-xl)', padding: '16px 8px',
             }}
             onClick={() => onSelect(n)}
           >
@@ -174,8 +185,8 @@ function PlayerForm({ player, onChange }) {
               style={{ ...(player.mode === opt.val ? S.btnPrimary : S.btn), flex: 1, padding: '10px 8px' }}
               onClick={() => onChange('mode', opt.val)}
             >
-              <div style={{ fontSize: 14, fontWeight: 'bold' }}>{opt.label}</div>
-              <div style={{ fontSize: 10, opacity: 0.7 }}>{opt.desc}</div>
+              <div style={{ fontSize: 'var(--fs-md)', fontWeight: 'bold' }}>{opt.label}</div>
+              <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{opt.desc}</div>
             </button>
           ))}
         </div>
@@ -195,7 +206,7 @@ function PlayerForm({ player, onChange }) {
               onClick={() => onChange('class', cls.id)}
             >
               <TileSprite tile={cls.tile} scale={3} />
-              <span style={{ fontSize: 10 }}>{cls.label}</span>
+              <span style={{ fontSize: 'var(--fs-2xs)' }}>{cls.label}</span>
             </button>
           ))}
         </div>
@@ -203,14 +214,14 @@ function PlayerForm({ player, onChange }) {
 
       <div style={{ marginBottom: 16 }}>
         <label style={S.label}>COLOR</label>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {PLAYER_COLORS.map((c, i) => (
             <button
               key={i}
               style={{
-                width: 36, height: 36, background: c.color,
+                width: 'var(--touch-min)', height: 'var(--touch-min)', background: c.color,
                 border: player.color === c.color ? `2px solid ${c.textColor}` : '2px solid #3a3a6e',
-                cursor: 'pointer',
+                cursor: 'pointer', touchAction: 'manipulation',
               }}
               onClick={() => { onChange('color', c.color); onChange('textColor', c.textColor); }}
             />
@@ -232,7 +243,7 @@ function StepPlayerSetup({ player, playerIdx, total, onChange, onNext, onBack, o
       </div>
       <PlayerForm player={player} onChange={onChange} />
       {!canAdvance && (
-        <div style={{ color: '#c05a5a', fontSize: 11, marginTop: 4 }}>Enter a name to continue.</div>
+        <div style={{ color: '#c05a5a', fontSize: 'var(--fs-xs)', marginTop: 4 }}>Enter a name to continue.</div>
       )}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
         <button style={S.btn} onClick={onBack}>← Back</button>
@@ -257,23 +268,64 @@ function CycleBtn({ value, onClick }) {
   return (
     <button
       onClick={onClick}
-      style={{ background: 'none', border: '1px solid #3a3a5e', color: '#7ab8f5', fontSize: 10, padding: '2px 6px', cursor: 'pointer' }}
+      style={{ background: 'none', border: '1px solid #3a3a5e', color: '#7ab8f5', fontSize: 'var(--fs-2xs)', padding: '2px 6px', cursor: 'pointer', minHeight: 'var(--touch-min)', minWidth: 'calc(var(--touch-min) * 0.8)', touchAction: 'manipulation' }}
     >
       {WHO_LABEL[value]}
     </button>
   );
 }
 
-// ── Shared: custom item form ──────────────────────────────────────────────────
-function CustomForm({ form, setForm, onSubmit, onCancel, extraFields }) {
+// ── Shared: chore editor (add custom / edit any chore) ────────────────────────
+const DAY_NAMES_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DEFAULT_CHORE_FORM = { name: '', icon: '⭐', desc: '', pts: 2, who: 'all', freq: 'daily', mode: 'party', days: 'both', dow: '', dom: '' };
+
+function choreToForm(chore) {
+  return {
+    name: chore.name ?? '',
+    icon: chore.icon ?? '⭐',
+    desc: chore.desc ?? '',
+    pts: chore.pts ?? 2,
+    who: chore.who ?? 'all',
+    freq: chore.freq ?? 'daily',
+    mode: chore.mode ?? 'party',
+    days: chore.days ?? 'both',
+    dow: Number.isInteger(chore.dow) ? String(chore.dow) : '',
+    dom: Number.isInteger(chore.dom) ? String(chore.dom) : '',
+  };
+}
+
+function formToChore(form) {
+  const clean = {
+    name: form.name.trim(),
+    icon: form.icon || '⭐',
+    desc: (form.desc || '').trim(),
+    pts: Number(form.pts) || 2,
+    who: form.who || 'all',
+    freq: form.freq || 'daily',
+    mode: form.mode || 'party',
+  };
+  if (clean.freq === 'daily') clean.days = form.days || 'both';
+  if (clean.freq === 'weekly') clean.dow = form.dow === '' ? null : Number(form.dow);
+  if (clean.freq === 'monthly') clean.dom = form.dom === '' ? null : Number(form.dom);
+  // Clear scheduling fields that don't belong to the chosen frequency
+  if (clean.freq !== 'weekly') clean.dow = null;
+  if (clean.freq !== 'monthly') clean.dom = null;
+  if (clean.freq !== 'daily') clean.days = 'both';
+  return clean;
+}
+
+function ChoreEditor({ form, setForm, onSubmit, onCancel, submitLabel = 'Save' }) {
   const [showPicker, setShowPicker] = useState(false);
+  const set = (key, val) => setForm(f => ({ ...f, [key]: val }));
+  const selectStyle = { ...S.input, flex: 1, minWidth: 0, padding: '6px 8px', fontSize: 'var(--fs-xs)' };
+
   return (
-    <div style={{ background: '#0d0d20', border: '1px solid #3a3a6e', padding: 12, marginBottom: 16 }}>
+    <div style={{ background: '#0d0d20', border: '1px solid #3a3a6e', padding: 12, marginBottom: 12 }}>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-        <input style={{ ...S.input, flex: 3 }} placeholder="Name" value={form.name}
-          onChange={e => setForm(f => ({ ...f, name: e.target.value }))} autoFocus />
+        <input style={{ ...S.input, flex: 3, padding: '6px 8px', fontSize: 'var(--fs-sm)' }} placeholder="Quest name" value={form.name}
+          onChange={e => set('name', e.target.value)} autoFocus />
         <button
-          style={{ ...S.btn, fontSize: 20, padding: '4px 10px', minWidth: 48 }}
+          style={{ ...S.btn, fontSize: 'var(--fs-xl)', padding: '4px 10px', minWidth: 48 }}
           onClick={() => setShowPicker(p => !p)}
           title="Pick icon"
         >{form.icon || '❓'}</button>
@@ -283,23 +335,57 @@ function CustomForm({ form, setForm, onSubmit, onCancel, extraFields }) {
           {ICON_CHOICES.map(ic => (
             <button
               key={ic}
-              style={{ background: form.icon === ic ? '#3a3a6e' : 'none', border: '1px solid transparent', fontSize: 18, cursor: 'pointer', padding: 4, borderRadius: 2 }}
-              onClick={() => { setForm(f => ({ ...f, icon: ic })); setShowPicker(false); }}
+              style={{ background: form.icon === ic ? '#3a3a6e' : 'none', border: '1px solid transparent', fontSize: 'var(--fs-lg)', cursor: 'pointer', padding: 4, borderRadius: 2, width: 'var(--touch-min)', height: 'var(--touch-min)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}
+              onClick={() => { set('icon', ic); setShowPicker(false); }}
             >{ic}</button>
           ))}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-        {extraFields}
-        <select style={{ ...S.input, flex: 1 }} value={form.who}
-          onChange={e => setForm(f => ({ ...f, who: e.target.value }))}>
+      <input style={{ ...S.input, padding: '6px 8px', fontSize: 'var(--fs-xs)', marginBottom: 8 }}
+        placeholder="Description (optional — shown on the quest card)"
+        value={form.desc ?? ''} onChange={e => set('desc', e.target.value)} />
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+        <select style={selectStyle} value={form.pts} onChange={e => set('pts', +e.target.value)}>
+          {[1,2,3,4,5,6].map(n => <option key={n} value={n}>{n} pts</option>)}
+        </select>
+        <select style={selectStyle} value={form.freq} onChange={e => setForm(f => ({ ...f, freq: e.target.value, dow: '', dom: '' }))}>
+          <option value="daily">Daily</option>
+          <option value="weekly">Weekly</option>
+          <option value="monthly">Monthly</option>
+        </select>
+        <select style={selectStyle} value={form.who} onChange={e => set('who', e.target.value)}>
           <option value="all">Everyone</option>
           <option value="adults">Adults</option>
           <option value="kids">Kids</option>
         </select>
+        <select style={selectStyle} value={form.mode} onChange={e => set('mode', e.target.value)}>
+          <option value="solo">ALL (everyone)</option>
+          <option value="party">1P (one person)</option>
+        </select>
       </div>
-      <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-        <button style={S.btnPrimary} onClick={onSubmit}>Add</button>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+        {form.freq === 'daily' && (
+          <select style={selectStyle} value={form.days ?? 'both'} onChange={e => set('days', e.target.value)}>
+            <option value="both">Every day</option>
+            <option value="weekday">Weekdays</option>
+            <option value="weekend">Weekend</option>
+          </select>
+        )}
+        {form.freq === 'weekly' && (
+          <select style={selectStyle} value={form.dow ?? ''} onChange={e => set('dow', e.target.value)}>
+            <option value="">Any day this week</option>
+            {DAY_NAMES_FULL.map((d, i) => <option key={d} value={i}>Due {d}</option>)}
+          </select>
+        )}
+        {form.freq === 'monthly' && (
+          <select style={selectStyle} value={form.dom ?? ''} onChange={e => set('dom', e.target.value)}>
+            <option value="">Any day this month</option>
+            {Array.from({ length: 31 }, (_, i) => i + 1).map(n => <option key={n} value={n}>Due on the {n}{n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th')}</option>)}
+          </select>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button style={S.btnPrimary} onClick={onSubmit}>{submitLabel}</button>
         <button style={S.btn} onClick={onCancel}>Cancel</button>
       </div>
     </div>
@@ -307,144 +393,217 @@ function CustomForm({ form, setForm, onSubmit, onCancel, extraFields }) {
 }
 
 // ── Shared: chore list (wizard step + Quests tab) ─────────────────────────────
-function ChoreSection({ players, enabledChores, onToggle, choreOverrides, onOverride, customChores, onAddCustom, onRemoveCustom }) {
+export function ChoreSection({ players, enabledChores, onToggle, choreOverrides, onOverride, customChores, onAddCustom, onRemoveCustom, onUpdateCustom }) {
   const [addingCustom, setAddingCustom] = useState(false);
-  const [form, setForm] = useState({ name: '', icon: '⭐', pts: 2, who: 'all', freq: 'daily', mode: 'party' });
+  const [form, setForm] = useState({ ...DEFAULT_CHORE_FORM });
+  const [editingId, setEditingId] = useState(null);
+  const [editForm, setEditForm] = useState(null);
+  const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState(() => new Set());
 
   const modes = new Set(players.map(p => p.mode));
-  const daily   = ALL_CHORES.filter(c => c.freq === 'daily');
-  const weekly  = ALL_CHORES.filter(c => c.freq === 'weekly');
-  const monthly = ALL_CHORES.filter(c => c.freq === 'monthly');
+  const merged = (list) => list.map(c => ({ ...c, ...(choreOverrides[c.id] || {}) }));
+  const defaults = merged(ALL_CHORES);
+  const custom = merged(customChores);
+  const deletedDefaults = defaults.filter(c => c.deleted);
 
   function isRelevant(who) {
     return who === 'all' || modes.has(who);
   }
 
+  function openAdd() {
+    setEditingId(null);
+    setForm({ ...DEFAULT_CHORE_FORM });
+    setAddingCustom(true);
+  }
+
   function submitCustom() {
     if (!form.name.trim()) return;
-    onAddCustom({ ...form, id: `custom_${Date.now()}`, name: form.name.trim() });
-    setForm({ name: '', icon: '⭐', pts: 2, who: 'all', freq: 'daily', mode: 'party' });
+    onAddCustom({ ...formToChore(form), id: `custom_${Date.now()}` });
+    setForm({ ...DEFAULT_CHORE_FORM });
     setAddingCustom(false);
+  }
+
+  function openEdit(chore, isCustom) {
+    setAddingCustom(false);
+    setEditingId(chore.id);
+    setEditForm(choreToForm(chore));
+  }
+
+  function submitEdit(chore, isCustom) {
+    if (!editForm.name.trim()) return;
+    const updated = formToChore(editForm);
+    if (isCustom) onUpdateCustom(chore.id, updated);
+    else onOverride(chore.id, { ...(choreOverrides[chore.id] || {}), ...updated, deleted: false });
+    setEditingId(null);
+    setEditForm(null);
   }
 
   function ChoreRow({ chore, isCustom }) {
     const ov = choreOverrides[chore.id] || {};
-    const who  = ov.who  ?? chore.who;
-    const pts  = ov.pts  ?? chore.pts;
-    const mode = ov.mode ?? chore.mode ?? 'party';
-    const days = ov.days ?? chore.days ?? 'both';
-    const dim  = !isRelevant(who);
+    const who  = chore.who;
+    const pts  = chore.pts;
+    const mode = chore.mode ?? 'party';
+    const days = chore.days ?? 'both';
+    const due = chore.freq === 'weekly' && Number.isInteger(chore.dow) ? DAY_NAMES_FULL[chore.dow].slice(0, 3)
+              : chore.freq === 'monthly' && Number.isInteger(chore.dom) ? `${chore.dom}${chore.dom % 100 >= 11 && chore.dom % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[chore.dom % 10] || 'th')}`
+              : null;
+    const dim  = !isRelevant(who) || (!isCustom && !enabledChores.has(chore.id));
+    const isEditing = editingId === chore.id;
 
     return (
-      <div
-        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid #1e1e3a', opacity: dim ? 0.4 : 1, cursor: 'pointer' }}
-        onClick={() => !isCustom && onToggle(chore.id)}
-      >
-        {!isCustom && (
-          <input type="checkbox" checked={enabledChores.has(chore.id)} onChange={() => {}}
-            style={{ accentColor: '#f5c870', width: 14, height: 14, pointerEvents: 'none' }} />
-        )}
-        <span style={{ fontSize: 16 }}>{chore.icon}</span>
-        <span style={{ color: '#c8d0e0', fontSize: 12, flex: 1 }}>{chore.name}</span>
-        <button
-          onClick={e => { e.stopPropagation(); onOverride(chore.id, { ...ov, mode: mode === 'party' ? 'solo' : 'party' }); }}
-          style={{ background: 'none', border: '1px solid #3a3a5e', color: mode === 'solo' ? '#8dc447' : '#f5a0c0', fontSize: 10, padding: '2px 6px', cursor: 'pointer', minWidth: 34 }}
-          title={mode === 'solo' ? 'Every player does their own  -  tap to make one-person' : 'One person does it for the party  -  tap to make everyone'}
-        >{mode === 'solo' ? 'ALL' : '1P'}</button>
-        <CycleBtn value={who} onClick={e => { e.stopPropagation(); const next = WHO_CYCLE[(WHO_CYCLE.indexOf(who) + 1) % WHO_CYCLE.length]; onOverride(chore.id, { ...ov, who: next }); }} />
-        <button
-          onClick={e => { e.stopPropagation(); onOverride(chore.id, { ...ov, pts: pts >= 6 ? 1 : pts + 1 }); }}
-          style={{ background: 'none', border: '1px solid #3a3a5e', color: '#f5c870', fontSize: 10, padding: '2px 6px', cursor: 'pointer', minWidth: 34 }}
-        >{pts}pts</button>
-        {chore.freq === 'daily' && (
+      <div>
+        <div
+          style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'calc(var(--sp) * 0.7)', padding: 'var(--sp) 0', borderBottom: '1px solid #1e1e3a', opacity: dim ? 0.4 : 1, cursor: 'pointer' }}
+          onClick={() => !isCustom && !isEditing && onToggle(chore.id)}
+        >
+          {!isCustom && (
+            <input type="checkbox" checked={enabledChores.has(chore.id)} onChange={() => {}}
+              style={{ accentColor: '#f5c870', width: 20, height: 20, pointerEvents: 'none', flexShrink: 0 }} />
+          )}
+          <span style={{ fontSize: 'var(--fs-lg)', flexShrink: 0 }}>{chore.icon}</span>
+          <span style={{ color: '#c8d0e0', fontSize: 'var(--fs-sm)', flex: '1 1 130px', minWidth: 0 }}>
+            {chore.name}
+            {chore.desc && <span style={{ color: '#6a6a8a', fontSize: 'var(--fs-2xs)', marginLeft: 6 }}>— {chore.desc}</span>}
+          </span>
           <button
-            onClick={e => { e.stopPropagation(); const next = DAYS_CYCLE[(DAYS_CYCLE.indexOf(days) + 1) % DAYS_CYCLE.length]; onOverride(chore.id, { ...ov, days: next }); }}
-            style={{ background: 'none', border: '1px solid #3a3a5e', color: DAYS_COLOR[days], fontSize: 9, padding: '2px 5px', cursor: 'pointer', minWidth: 28 }}
-            title={DAYS_TITLE[days]}
-          >{DAYS_LABEL[days]}</button>
-        )}
-        {isCustom && (
-          <button onClick={e => { e.stopPropagation(); onRemoveCustom(chore.id); }}
-            style={{ background: 'none', border: 'none', color: '#7a3a3a', cursor: 'pointer', fontSize: 14, padding: '0 4px' }}>✕</button>
+            onClick={e => { e.stopPropagation(); onOverride(chore.id, { ...ov, mode: mode === 'party' ? 'solo' : 'party' }); }}
+            style={{ background: 'none', border: '1px solid #3a3a5e', color: mode === 'solo' ? '#8dc447' : '#f5a0c0', fontSize: 'var(--fs-2xs)', padding: '2px 6px', cursor: 'pointer', minHeight: 'var(--touch-min)', minWidth: 'calc(var(--touch-min) * 0.9)', touchAction: 'manipulation' }}
+            title={mode === 'solo' ? 'Every player does their own  -  tap to make one-person' : 'One person does it for the party  -  tap to make everyone'}
+          >{mode === 'solo' ? 'ALL' : '1P'}</button>
+          <CycleBtn value={who} onClick={e => { e.stopPropagation(); const next = WHO_CYCLE[(WHO_CYCLE.indexOf(who) + 1) % WHO_CYCLE.length]; onOverride(chore.id, { ...ov, who: next }); }} />
+          <button
+            onClick={e => { e.stopPropagation(); onOverride(chore.id, { ...ov, pts: pts >= 6 ? 1 : pts + 1 }); }}
+            style={{ background: 'none', border: '1px solid #3a3a5e', color: '#f5c870', fontSize: 'var(--fs-2xs)', padding: '2px 6px', cursor: 'pointer', minHeight: 'var(--touch-min)', minWidth: 'calc(var(--touch-min) * 0.9)', touchAction: 'manipulation' }}
+          >{pts}pts</button>
+          {chore.freq === 'daily' && (
+            <button
+              onClick={e => { e.stopPropagation(); const next = DAYS_CYCLE[(DAYS_CYCLE.indexOf(days) + 1) % DAYS_CYCLE.length]; onOverride(chore.id, { ...ov, days: next }); }}
+              style={{ background: 'none', border: '1px solid #3a3a5e', color: DAYS_COLOR[days], fontSize: 'var(--fs-2xs)', padding: '2px 5px', cursor: 'pointer', minHeight: 'var(--touch-min)', minWidth: 'var(--touch-min)', touchAction: 'manipulation' }}
+              title={DAYS_TITLE[days]}
+            >{DAYS_LABEL[days]}</button>
+          )}
+          {(chore.freq === 'weekly' || chore.freq === 'monthly') && (
+            <span style={{ color: due ? '#8dc4f5' : '#5a5a8a', fontSize: 'var(--fs-2xs)', minWidth: 28, textAlign: 'center' }}
+              title={due ? `Only on ${due} — tap ✎ to change` : 'Any day — tap ✎ to pick a due day'}>
+              {due || 'any'}
+            </span>
+          )}
+          <button
+            onClick={e => { e.stopPropagation(); isEditing ? setEditingId(null) : openEdit(chore, isCustom); }}
+            style={{ background: 'none', border: 'none', color: '#8ab8f5', cursor: 'pointer', fontSize: 'var(--fs-md)', padding: '0 3px', minHeight: 'var(--touch-min)', minWidth: 'var(--touch-min)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}
+            title="Edit name, description, icon, points, and due day"
+          >✎</button>
+          <button
+            onClick={e => {
+              e.stopPropagation();
+              if (isCustom) onRemoveCustom(chore.id);
+              else onOverride(chore.id, { ...ov, deleted: true });
+            }}
+            style={{ background: 'none', border: 'none', color: '#7a3a3a', cursor: 'pointer', fontSize: 'var(--fs-md)', padding: '0 3px', minHeight: 'var(--touch-min)', minWidth: 'var(--touch-min)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}
+            title={isCustom ? 'Delete custom chore' : 'Remove this pre-supplied chore'}
+          >✕</button>
+        </div>
+        {isEditing && (
+          <ChoreEditor
+            form={editForm} setForm={setEditForm}
+            onSubmit={() => submitEdit(chore, isCustom)}
+            onCancel={() => setEditingId(null)}
+          />
         )}
       </div>
     );
   }
 
-  function Section({ title, chores }) {
+  function matches(chore) {
+    if (!query.trim()) return true;
+    const q = query.trim().toLowerCase();
+    return (chore.name || '').toLowerCase().includes(q) || (chore.desc || '').toLowerCase().includes(q);
+  }
+
+  function Section({ id, title, chores }) {
     const allOn = chores.every(c => enabledChores.has(c.id));
+    const isCollapsed = collapsed.has(id) && !query.trim();
+    const visible = chores.filter(matches);
     return (
-      <div style={{ marginBottom: 20 }}>
+      <div style={{ marginBottom: 18 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <span style={{ color: '#f5c870', fontSize: 11, letterSpacing: 1 }}>{title}</span>
-          <button style={{ ...S.btn, padding: '2px 8px', fontSize: 10 }}
+          <span style={{ color: '#f5c870', fontSize: 'var(--fs-xs)', letterSpacing: 1, cursor: 'pointer' }}
+            onClick={() => setCollapsed(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; })}>
+            {isCollapsed ? '▸' : '▾'} {title} <span style={{ color: '#6a6a8a' }}>({visible.length})</span>
+          </span>
+          <button style={{ ...S.btn, padding: '2px 8px', fontSize: 'var(--fs-2xs)' }}
             onClick={() => {
               if (allOn) chores.filter(c => enabledChores.has(c.id)).forEach(c => onToggle(c.id));
               else chores.filter(c => !enabledChores.has(c.id)).forEach(c => onToggle(c.id));
             }}>{allOn ? 'none' : 'all'}</button>
         </div>
-        {chores.map(c => <ChoreRow key={c.id} chore={c} />)}
+        {!isCollapsed && visible.map(c => <ChoreRow key={c.id} chore={c} isCustom={false} />)}
       </div>
     );
   }
 
   return (
     <div>
-      <Section title="DAILY" chores={daily} />
-      <Section title="WEEKLY" chores={weekly} />
-      <Section title="MONTHLY" chores={monthly} />
-      {customChores.length > 0 && (
-        <div style={{ marginBottom: 20 }}>
-          <span style={{ color: '#f5c870', fontSize: 11, letterSpacing: 1 }}>CUSTOM</span>
-          {customChores.map(c => <ChoreRow key={c.id} chore={c} isCustom />)}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+        <input style={{ ...S.input, flex: '1 1 180px', padding: '6px 10px', fontSize: 'var(--fs-sm)' }} placeholder="Search quests by name or description…"
+          value={query} onChange={e => setQuery(e.target.value)} />
+        <button style={{ ...S.btn, padding: '6px 10px', fontSize: 'var(--fs-2xs)', whiteSpace: 'nowrap' }}
+          onClick={() => setCollapsed(new Set(['daily', 'weekly', 'monthly', 'custom']))}>
+          Collapse
+        </button>
+        <button style={{ ...S.btn, padding: '6px 10px', fontSize: 'var(--fs-2xs)', whiteSpace: 'nowrap' }}
+          onClick={() => setCollapsed(new Set())}>
+          Expand
+        </button>
+      </div>
+      <Section id="daily" title="DAILY" chores={defaults.filter(c => c.freq === 'daily')} />
+      <Section id="weekly" title="WEEKLY" chores={defaults.filter(c => c.freq === 'weekly')} />
+      <Section id="monthly" title="MONTHLY" chores={defaults.filter(c => c.freq === 'monthly')} />
+      {custom.length > 0 && (
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ color: '#f5c870', fontSize: 'var(--fs-xs)', letterSpacing: 1, cursor: 'pointer' }}
+              onClick={() => setCollapsed(prev => { const s = new Set(prev); s.has('custom') ? s.delete('custom') : s.add('custom'); return s; })}>
+              {collapsed.has('custom') && !query.trim() ? '▸' : '▾'} CUSTOM <span style={{ color: '#6a6a8a' }}>({custom.filter(matches).length})</span>
+            </span>
+          </div>
+          {(!collapsed.has('custom') || query.trim()) && custom.filter(matches).map(c => <ChoreRow key={c.id} chore={c} isCustom />)}
+        </div>
+      )}
+      {deletedDefaults.length > 0 && (
+        <div style={{ marginBottom: 14, color: '#6a6a8a', fontSize: 'var(--fs-2xs)' }}>
+          {deletedDefaults.length} pre-supplied chore{deletedDefaults.length !== 1 ? 's' : ''} removed.{' '}
+          <button style={{ background: 'none', border: 'none', color: '#8ab8f5', cursor: 'pointer', fontSize: 'var(--fs-2xs)', textDecoration: 'underline', padding: 0 }}
+            onClick={() => deletedDefaults.forEach(c => {
+              const { deleted, ...rest } = choreOverrides[c.id] || {};
+              onOverride(c.id, rest);
+              if (!enabledChores.has(c.id)) onToggle(c.id);
+            })}>
+            Restore removed defaults
+          </button>
         </div>
       )}
       {addingCustom ? (
-        <CustomForm
-          form={form} setForm={setForm}
-          onSubmit={submitCustom} onCancel={() => setAddingCustom(false)}
-          extraFields={
-            <>
-              <select style={{ ...S.input, flex: 1 }} value={form.pts} onChange={e => setForm(f => ({ ...f, pts: +e.target.value }))}>
-                {[1,2,3,4,5,6].map(n => <option key={n} value={n}>{n} pts</option>)}
-              </select>
-              <select style={{ ...S.input, flex: 1 }} value={form.freq} onChange={e => setForm(f => ({ ...f, freq: e.target.value }))}>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
-              </select>
-              {form.freq === 'daily' && (
-                <select style={{ ...S.input, flex: 1 }} value={form.days ?? 'both'} onChange={e => setForm(f => ({ ...f, days: e.target.value }))}>
-                  <option value="both">All days</option>
-                  <option value="weekday">Weekdays</option>
-                  <option value="weekend">Weekend</option>
-                </select>
-              )}
-              <select style={{ ...S.input, flex: 1 }} value={form.mode} onChange={e => setForm(f => ({ ...f, mode: e.target.value }))}>
-                <option value="solo">ALL (everyone)</option>
-                <option value="party">1P (one person)</option>
-              </select>
-            </>
-          }
-        />
+        <ChoreEditor form={form} setForm={setForm} onSubmit={submitCustom} onCancel={() => setAddingCustom(false)} submitLabel="Add" />
       ) : (
-        <button style={{ ...S.btn, width: '100%', marginBottom: 16 }} onClick={() => setAddingCustom(true)}>+ Add custom chore</button>
+        <button style={{ ...S.btn, width: '100%', marginBottom: 16 }} onClick={openAdd}>+ Add custom chore</button>
       )}
     </div>
   );
 }
 
 // ── Step 3: Chore selection (wizard) ─────────────────────────────────────────
-function StepChoreSelect({ players, enabledChores, onToggle, choreOverrides, onOverride, customChores, onAddCustom, onRemoveCustom, onBack, onNext }) {
+function StepChoreSelect({ players, enabledChores, onToggle, choreOverrides, onOverride, customChores, onAddCustom, onRemoveCustom, onUpdateCustom, onBack, onNext }) {
   return (
     <div>
       <div style={S.h2}>Choose your quests</div>
-      <p style={S.p}>Select chores. Green <b style={{ color: '#8dc447' }}>ALL</b> = every player does their own; pink <b style={{ color: '#f5a0c0' }}>1P</b> = one person does it for the party.</p>
+      <p style={S.p}>Pre-supplied quests can be edited, removed, or treated as custom entries. Green <b style={{ color: '#8dc447' }}>ALL</b> = every player does their own; pink <b style={{ color: '#f5a0c0' }}>1P</b> = one person does it for the party. Use ✎ to set a description or due day for weekly/monthly quests.</p>
       <ChoreSection
         players={players}
         enabledChores={enabledChores} onToggle={onToggle}
         choreOverrides={choreOverrides} onOverride={onOverride}
-        customChores={customChores} onAddCustom={onAddCustom} onRemoveCustom={onRemoveCustom}
+        customChores={customChores} onAddCustom={onAddCustom} onRemoveCustom={onRemoveCustom} onUpdateCustom={onUpdateCustom}
       />
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
         <button style={S.btn} onClick={onBack}>← Back</button>
@@ -480,26 +639,26 @@ function RewardSection({ players, enabledRewards, onToggle, rewardOverrides, onO
 
     return (
       <div
-        style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid #1e1e3a', opacity: dim ? 0.4 : 1, cursor: 'pointer' }}
+        style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: 'var(--sp) 0', borderBottom: '1px solid #1e1e3a', opacity: dim ? 0.4 : 1, cursor: 'pointer' }}
         onClick={() => !isCustom && onToggle(reward.id)}
       >
         {!isCustom && (
           <input type="checkbox" checked={enabledRewards.has(reward.id)} onChange={() => {}}
-            style={{ accentColor: '#f5c870', width: 14, height: 14, pointerEvents: 'none' }} />
+            style={{ accentColor: '#f5c870', width: 20, height: 20, pointerEvents: 'none', flexShrink: 0 }} />
         )}
-        <span style={{ fontSize: 16 }}>{reward.icon}</span>
-        <span style={{ color: '#c8d0e0', fontSize: 12, flex: 1 }}>{reward.name}</span>
+        <span style={{ fontSize: 'var(--fs-lg)', flexShrink: 0 }}>{reward.icon}</span>
+        <span style={{ color: '#c8d0e0', fontSize: 'var(--fs-sm)', flex: '1 1 130px', minWidth: 0 }}>{reward.name}</span>
         <CycleBtn value={who} onClick={e => { e.stopPropagation(); const next = WHO_CYCLE[(WHO_CYCLE.indexOf(who) + 1) % WHO_CYCLE.length]; onOverride(reward.id, { ...ov, who: next }); }} />
         <input
           type="number" value={cost} min={1} max={999}
           onClick={e => e.stopPropagation()}
           onChange={e => { const v = parseInt(e.target.value, 10); if (!isNaN(v) && v > 0) onOverride(reward.id, { ...ov, cost: v }); }}
-          style={{ ...S.input, width: 52, padding: '2px 4px', fontSize: 11, textAlign: 'center', color: '#f5c870' }}
+          style={{ ...S.input, width: 72, minHeight: 'var(--touch-min)', padding: '2px 4px', fontSize: 'var(--fs-xs)', textAlign: 'center', color: '#f5c870' }}
         />
-        <span style={{ color: '#7a6a3a', fontSize: 10 }}>gold</span>
+        <span style={{ color: '#7a6a3a', fontSize: 'var(--fs-2xs)' }}>gold</span>
         {isCustom && (
           <button onClick={e => { e.stopPropagation(); onRemoveCustom(reward.id); }}
-            style={{ background: 'none', border: 'none', color: '#7a3a3a', cursor: 'pointer', fontSize: 14, padding: '0 4px' }}>✕</button>
+            style={{ background: 'none', border: 'none', color: '#7a3a3a', cursor: 'pointer', fontSize: 'var(--fs-md)', padding: '0 4px', minHeight: 'var(--touch-min)', minWidth: 'var(--touch-min)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}>✕</button>
         )}
       </div>
     );
@@ -512,8 +671,8 @@ function RewardSection({ players, enabledRewards, onToggle, rewardOverrides, onO
     return (
       <div style={{ marginBottom: 20 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <span style={{ color: '#f5c870', fontSize: 11, letterSpacing: 1 }}>{label}</span>
-          <button style={{ ...S.btn, padding: '2px 8px', fontSize: 10 }}
+          <span style={{ color: '#f5c870', fontSize: 'var(--fs-xs)', letterSpacing: 1 }}>{label}</span>
+          <button style={{ ...S.btn, padding: '2px 8px', fontSize: 'var(--fs-2xs)' }}
             onClick={() => {
               if (allOn) tier.filter(r => enabledRewards.has(r.id)).forEach(r => onToggle(r.id));
               else tier.filter(r => !enabledRewards.has(r.id)).forEach(r => onToggle(r.id));
@@ -531,7 +690,7 @@ function RewardSection({ players, enabledRewards, onToggle, rewardOverrides, onO
       ))}
       {customRewards.length > 0 && (
         <div style={{ marginBottom: 20 }}>
-          <span style={{ color: '#f5c870', fontSize: 11, letterSpacing: 1 }}>CUSTOM</span>
+          <span style={{ color: '#f5c870', fontSize: 'var(--fs-xs)', letterSpacing: 1 }}>CUSTOM</span>
           {customRewards.map(r => <RewardRow key={r.id} reward={r} isCustom />)}
         </div>
       )}
@@ -568,60 +727,60 @@ function StepRewardSelect({ players, enabledRewards, onToggle, rewardOverrides, 
       />
       <div style={{ marginTop: 20, borderTop: '1px solid #2a2a4a', paddingTop: 16 }}>
         <div style={{ ...S.label, marginBottom: 10 }}>DISPLAY</div>
-        <div style={{ ...S.label, marginBottom: 6, fontSize: 10, color: '#8a8aaa' }}>WEEK STARTS ON</div>
+        <div style={{ ...S.label, marginBottom: 6, fontSize: 'var(--fs-2xs)', color: '#8a8aaa' }}>WEEK STARTS ON</div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
           {[{ id: 1, label: 'Monday' }, { id: 0, label: 'Sunday' }].map(opt => (
             <button
               key={opt.id}
-              style={{ ...(weekStartDay === opt.id ? S.btnPrimary : S.btn), flex: 1, padding: '6px 4px', fontSize: 11 }}
+              style={{ ...(weekStartDay === opt.id ? S.btnPrimary : S.btn), flex: 1, padding: '6px 4px', fontSize: 'var(--fs-xs)' }}
               onClick={() => onChangeWeekStartDay(opt.id)}
             >
               {opt.label}
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
           <button
-            style={{ ...(crtEnabled ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(crtEnabled ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={onToggleCrt}
           >
             {crtEnabled ? 'CRT Scanlines ON' : 'CRT Scanlines OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>Retro CRT overlay effect</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>Retro CRT overlay effect</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
           <button
-            style={{ ...(animatedBg ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(animatedBg ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={onToggleAnimatedBg}
           >
             {animatedBg ? '✓ Animated BG ON' : 'Animated BG OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>Disable if background flickers</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>Disable if background flickers</span>
         </div>
       </div>
       <div style={{ marginBottom: 24 }}>
         <div style={{ ...S.label, marginBottom: 10 }}>CHORE CONFIRMATION</div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <button
-            style={{ ...(confirmChores ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(confirmChores ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={onToggleConfirmChores}
           >
             {confirmChores ? 'Confirm chores ON' : 'Confirm chores OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>Require confirmation before completing chores</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>Require confirmation before completing chores</span>
         </div>
       </div>
       <div style={{ marginBottom: 20 }}>
         <div style={{ ...S.label, marginBottom: 8 }}>UI SCALE</div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {UI_SCALES.map(s => (
             <button
               key={s.id}
-              style={{ ...(uiScale === s.id ? S.btnPrimary : S.btn), flex: 1, padding: '8px 4px', fontSize: 11 }}
+              style={{ ...(uiScale === s.id ? S.btnPrimary : S.btn), flex: 1, padding: '8px 4px', fontSize: 'var(--fs-xs)' }}
               onClick={() => onChangeUiScale(s.id)}
             >
               <div style={{ fontWeight: 'bold' }}>{s.label}</div>
-              <div style={{ fontSize: 9, opacity: 0.7 }}>{s.desc}</div>
+              <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{s.desc}</div>
             </button>
           ))}
         </div>
@@ -632,11 +791,11 @@ function StepRewardSelect({ players, enabledRewards, onToggle, rewardOverrides, 
           {[{ id: 'landscape', label: 'Landscape', desc: '⬛ Wide' }, { id: 'portrait', label: 'Portrait', desc: '▬ Tall' }].map(o => (
             <button
               key={o.id}
-              style={{ ...((displayOrientation ?? 'landscape') === o.id ? S.btnPrimary : S.btn), flex: 1, padding: '8px 4px', fontSize: 11 }}
+              style={{ ...((displayOrientation ?? 'landscape') === o.id ? S.btnPrimary : S.btn), flex: 1, padding: '8px 4px', fontSize: 'var(--fs-xs)' }}
               onClick={() => onChangeDisplayOrientation(o.id)}
             >
               <div style={{ fontWeight: 'bold' }}>{o.label}</div>
-              <div style={{ fontSize: 9, opacity: 0.7 }}>{o.desc}</div>
+              <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{o.desc}</div>
             </button>
           ))}
         </div>
@@ -661,22 +820,22 @@ function TabParty({ players, onUpdatePlayer, onAddPlayer, onRemovePlayer }) {
         const isExpanded = expandedIdx === i;
         return (
           <div key={p.id} style={{ padding: '10px 0', borderBottom: '1px solid #1e1e3a' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div
-                style={{ width: 36, height: 36, background: p.color, border: `1px solid ${p.textColor}`, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                style={{ width: 'var(--touch-min)', height: 'var(--touch-min)', background: p.color, border: `1px solid ${p.textColor}`, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
                 onClick={() => setExpandedIdx(isExpanded ? null : i)}
                 title="Expand options"
               >
                 <TileSprite tile={cls.tile} scale={2} />
               </div>
               <input
-                style={{ ...S.input, flex: 1, padding: '6px 8px', fontSize: 13 }}
+                style={{ ...S.input, flex: 1, padding: '6px 8px', fontSize: 'var(--fs-sm)' }}
                 value={p.name}
                 placeholder="Hero name…"
                 onChange={e => onUpdatePlayer(i, 'name', e.target.value)}
               />
               <select
-                style={{ ...S.input, width: 'auto', padding: '6px 8px', fontSize: 11, minWidth: 100 }}
+                style={{ ...S.input, width: 'auto', padding: '6px 8px', fontSize: 'var(--fs-xs)', minWidth: 100 }}
                 value={p.class}
                 onChange={e => onUpdatePlayer(i, 'class', e.target.value)}
               >
@@ -685,13 +844,13 @@ function TabParty({ players, onUpdatePlayer, onAddPlayer, onRemovePlayer }) {
                 ))}
               </select>
               <button
-                style={{ background: 'none', border: 'none', color: '#5a5a8a', fontSize: 14, cursor: 'pointer', padding: '0 4px' }}
+                style={{ background: 'none', border: 'none', color: '#5a5a8a', fontSize: 'var(--fs-md)', cursor: 'pointer', padding: '0 4px', minHeight: 'var(--touch-min)', minWidth: 'var(--touch-min)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation' }}
                 onClick={() => setExpandedIdx(isExpanded ? null : i)}
                 title={isExpanded ? 'Collapse' : 'Expand'}
               >{isExpanded ? '▾' : '›'}</button>
             </div>
             {!p.name.trim() && (
-              <div style={{ color: '#c05a5a', fontSize: 10, marginTop: 4, paddingLeft: 46 }}>Name is required.</div>
+              <div style={{ color: '#c05a5a', fontSize: 'var(--fs-2xs)', marginTop: 4, paddingLeft: 46 }}>Name is required.</div>
             )}
             {isExpanded && (
               <div style={{ paddingLeft: 46, marginTop: 12 }}>
@@ -707,22 +866,22 @@ function TabParty({ players, onUpdatePlayer, onAddPlayer, onRemovePlayer }) {
                         style={{ ...(p.mode === opt.val ? S.btnPrimary : S.btn), flex: 1, padding: '8px 6px' }}
                         onClick={() => onUpdatePlayer(i, 'mode', opt.val)}
                       >
-                        <div style={{ fontSize: 12, fontWeight: 'bold' }}>{opt.label}</div>
-                        <div style={{ fontSize: 9, opacity: 0.7 }}>{opt.desc}</div>
+                        <div style={{ fontSize: 'var(--fs-sm)', fontWeight: 'bold' }}>{opt.label}</div>
+                        <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{opt.desc}</div>
                       </button>
                     ))}
                   </div>
                 </div>
                 <div>
                   <label style={S.label}>COLOR</label>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {PLAYER_COLORS.map((c, ci) => (
                       <button
                         key={ci}
                         style={{
-                          width: 32, height: 32, background: c.color,
+                          width: 'var(--touch-min)', height: 'var(--touch-min)', background: c.color,
                           border: p.color === c.color ? `2px solid ${c.textColor}` : '2px solid #3a3a6e',
-                          cursor: 'pointer',
+                          cursor: 'pointer', touchAction: 'manipulation',
                         }}
                         onClick={() => { onUpdatePlayer(i, 'color', c.color); onUpdatePlayer(i, 'textColor', c.textColor); }}
                       />
@@ -742,7 +901,7 @@ function TabParty({ players, onUpdatePlayer, onAddPlayer, onRemovePlayer }) {
       )}
       {players.length > 1 && (
         <button
-          style={{ ...S.btnDanger, width: '100%', marginTop: 8, padding: '6px 20px', fontSize: 11 }}
+          style={{ ...S.btnDanger, width: '100%', marginTop: 8, padding: '6px 20px', fontSize: 'var(--fs-xs)' }}
           onClick={() => onRemovePlayer(players.length - 1)}
         >Remove {players[players.length - 1].name || 'Last Hero'}</button>
       )}
@@ -763,11 +922,11 @@ function TabPowerUps({ powerUpSettings, onChange }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <TileSprite tile={pu.icon} scale={2} />
               <div style={{ flex: 1 }}>
-                <div style={{ color: '#c8d0e0', fontSize: 13, fontWeight: 'bold' }}>{pu.name}</div>
-                <div style={{ color: '#5a5a8a', fontSize: 10 }}>{pu.desc}</div>
+                <div style={{ color: '#c8d0e0', fontSize: 'var(--fs-sm)', fontWeight: 'bold' }}>{pu.name}</div>
+                <div style={{ color: '#5a5a8a', fontSize: 'var(--fs-2xs)' }}>{pu.desc}</div>
               </div>
               <button
-                style={{ ...(cfg.enabled ? S.btnPrimary : S.btn), padding: '4px 12px', fontSize: 11 }}
+                style={{ ...(cfg.enabled ? S.btnPrimary : S.btn), padding: '4px 12px', fontSize: 'var(--fs-xs)' }}
                 onClick={() => onChange(pu.id, { ...cfg, enabled: !cfg.enabled })}
               >
                 {cfg.enabled ? 'ON' : 'OFF'}
@@ -778,7 +937,7 @@ function TabPowerUps({ powerUpSettings, onChange }) {
                 <div>
                   <span style={{ ...S.label, display: 'inline', marginRight: 8 }}>AUTO-TRIGGER</span>
                   <select
-                    style={{ ...S.input, display: 'inline', width: 'auto', padding: '2px 8px', fontSize: 11 }}
+                    style={{ ...S.input, display: 'inline', width: 'auto', padding: '2px 8px', fontSize: 'var(--fs-xs)' }}
                     value={cfg.trigger}
                     onChange={e => onChange(pu.id, { ...cfg, trigger: e.target.value })}
                   >
@@ -787,9 +946,9 @@ function TabPowerUps({ powerUpSettings, onChange }) {
                   <input
                     type="number" min={1} max={99} value={cfg.count}
                     onChange={e => { const v = parseInt(e.target.value, 10); if (!isNaN(v) && v > 0) onChange(pu.id, { ...cfg, count: v }); }}
-                    style={{ ...S.input, display: 'inline', width: 44, padding: '2px 6px', fontSize: 11, marginLeft: 6, textAlign: 'center' }}
+                    style={{ ...S.input, display: 'inline', width: 44, padding: '2px 6px', fontSize: 'var(--fs-xs)', marginLeft: 6, textAlign: 'center' }}
                   />
-                  <span style={{ color: '#5a5a8a', fontSize: 10, marginLeft: 4 }}>times</span>
+                  <span style={{ color: '#5a5a8a', fontSize: 'var(--fs-2xs)', marginLeft: 4 }}>times</span>
                 </div>
                 {pu.effectType === 'timed' && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -797,7 +956,7 @@ function TabPowerUps({ powerUpSettings, onChange }) {
                     {DURATION_OPTIONS.map(h => (
                       <button
                         key={h}
-                        style={{ ...(cfg.durationHours === h ? S.btnPrimary : S.btn), padding: '2px 10px', fontSize: 10 }}
+                        style={{ ...(cfg.durationHours === h ? S.btnPrimary : S.btn), padding: '2px 10px', fontSize: 'var(--fs-2xs)' }}
                         onClick={() => onChange(pu.id, { ...cfg, durationHours: h })}
                       >{h}h</button>
                     ))}
@@ -813,11 +972,11 @@ function TabPowerUps({ powerUpSettings, onChange }) {
 }
 
 // ── Edit tab: Display ─────────────────────────────────────────────────────────
-function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, animatedBg, onToggleAnimatedBg, weekStartDay, onChangeWeekStartDay, confirmChores, onToggleConfirmChores, displayOrientation, onChangeDisplayOrientation, vacation, onChangeVacation, adminPin, onChangeAdminPin }) {
+function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, deviceScale, onChangeDeviceScale, animatedBg, onToggleAnimatedBg, weekStartDay, onChangeWeekStartDay, confirmChores, onToggleConfirmChores, displayOrientation, onChangeDisplayOrientation, vacation, onChangeVacation, adminPin, onChangeAdminPin }) {
   const vac = vacation ?? { enabled: false, start: '', end: '' };
   const dateInput = {
     ...S.input,
-    flex: 1, minWidth: 0, padding: '6px 8px', fontSize: 11,
+    flex: 1, minWidth: 0, padding: '6px 8px', fontSize: 'var(--fs-xs)',
     colorScheme: 'dark',
     opacity: vac.enabled ? 1 : 0.5,
   };
@@ -827,15 +986,15 @@ function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, animate
         <div style={{ ...S.label, marginBottom: 10 }}>VACATION MODE</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
           <button
-            style={{ ...(vac.enabled ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(vac.enabled ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={() => onChangeVacation({ ...vac, enabled: !vac.enabled })}
           >
             {vac.enabled ? '✓ Vacation Mode ON' : 'Vacation Mode OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>No overnight penalties while you're away from home</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>No overnight penalties while you're away from home</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <span style={{ color: '#8a8aae', fontSize: 11, width: 36 }}>From</span>
+          <span style={{ color: '#8a8aae', fontSize: 'var(--fs-xs)', width: 36 }}>From</span>
           <input
             type="date"
             disabled={!vac.enabled}
@@ -844,7 +1003,7 @@ function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, animate
             max={vac.end ? dateKeyToInputValue(vac.end) : undefined}
             onChange={e => onChangeVacation({ ...vac, start: inputValueToDateKey(e.target.value) })}
           />
-          <span style={{ color: '#8a8aae', fontSize: 11, width: 24 }}>To</span>
+          <span style={{ color: '#8a8aae', fontSize: 'var(--fs-xs)', width: 24 }}>To</span>
           <input
             type="date"
             disabled={!vac.enabled}
@@ -854,7 +1013,7 @@ function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, animate
             onChange={e => onChangeVacation({ ...vac, end: inputValueToDateKey(e.target.value) })}
           />
         </div>
-        <div style={{ color: '#5a5a7a', fontSize: 10 }}>
+        <div style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>
           Leave the dates blank to pause penalties indefinitely until you switch it off. Kill streaks are frozen, not reset, on covered days.
         </div>
       </div>
@@ -864,83 +1023,99 @@ function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, animate
           {[{ id: 1, label: 'Monday' }, { id: 0, label: 'Sunday' }].map(opt => (
             <button
               key={opt.id}
-              style={{ ...(weekStartDay === opt.id ? S.btnPrimary : S.btn), flex: 1, padding: '8px 4px', fontSize: 11 }}
+              style={{ ...(weekStartDay === opt.id ? S.btnPrimary : S.btn), flex: 1, padding: '8px 4px', fontSize: 'var(--fs-xs)' }}
               onClick={() => onChangeWeekStartDay(opt.id)}
             >
               {opt.label}
             </button>
           ))}
         </div>
-        <div style={{ color: '#5a5a7a', fontSize: 10, marginBottom: 16 }}>Controls when weekly chores and gold reset</div>
+        <div style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)', marginBottom: 16 }}>Controls when weekly chores and gold reset</div>
       </div>
       <div style={{ marginBottom: 24 }}>
         <div style={{ ...S.label, marginBottom: 10 }}>CRT EFFECT</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button
-            style={{ ...(crtEnabled ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(crtEnabled ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={onToggleCrt}
           >
             {crtEnabled ? '✓ CRT Scanlines ON' : 'CRT Scanlines OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>Retro CRT overlay effect</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>Retro CRT overlay effect</span>
         </div>
       </div>
       <div style={{ marginBottom: 24 }}>
         <div style={{ ...S.label, marginBottom: 10 }}>ANIMATED BACKGROUND</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button
-            style={{ ...(animatedBg ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(animatedBg ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={onToggleAnimatedBg}
           >
             {animatedBg ? '✓ Animated BG ON' : 'Animated BG OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>Parallax dungeon background (disable if flickering on slower devices)</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>Parallax dungeon background (disable if flickering on slower devices)</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
           <button
-            style={{ ...(confirmChores ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 11 }}
+            style={{ ...(confirmChores ? S.btnPrimary : S.btn), padding: '6px 14px', fontSize: 'var(--fs-xs)' }}
             onClick={onToggleConfirmChores}
           >
             {confirmChores ? 'Confirm chores ON' : 'Confirm chores OFF'}
           </button>
-          <span style={{ color: '#5a5a7a', fontSize: 10 }}>Require confirmation before completing chores</span>
+          <span style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)' }}>Require confirmation before completing chores</span>
         </div>
       </div>
       <div style={{ marginBottom: 24 }}>
         <div style={{ ...S.label, marginBottom: 6 }}>UI SCALE</div>
-        <p style={{ ...S.p, fontSize: 11 }}>Scale the entire interface for your display. Heroic and Epic are great for tablets or large screens.</p>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <p style={{ ...S.p, fontSize: 'var(--fs-xs)' }}>Default scale for the whole household. Heroic and Epic are great for tablets or large screens. Each device can override this locally below.</p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {UI_SCALES.map(s => (
             <button
               key={s.id}
-              style={{ ...(uiScale === s.id ? S.btnPrimary : S.btn), flex: 1, padding: '14px 4px', fontSize: 12 }}
+              style={{ ...(uiScale === s.id ? S.btnPrimary : S.btn), flex: 1, padding: '14px 4px', fontSize: 'var(--fs-sm)' }}
               onClick={() => onChangeUiScale(s.id)}
             >
               <div style={{ fontWeight: 'bold' }}>{s.label}</div>
-              <div style={{ fontSize: 10, opacity: 0.7 }}>{s.desc}</div>
+              <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{s.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={{ marginBottom: 24 }}>
+        <div style={{ ...S.label, marginBottom: 6 }}>THIS DEVICE ONLY</div>
+        <p style={{ ...S.p, fontSize: 'var(--fs-xs)' }}>Set a different scale for this phone or tablet without changing other devices. Saved locally on this browser.</p>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {DEVICE_SCALES.map(s => (
+            <button
+              key={s.id}
+              style={{ ...(deviceScale === s.id ? S.btnPrimary : S.btn), flex: 1, padding: '10px 2px', fontSize: 'var(--fs-2xs)' }}
+              onClick={() => onChangeDeviceScale(s.id)}
+            >
+              <div style={{ fontWeight: 'bold' }}>{s.label}</div>
+              <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{s.desc}</div>
             </button>
           ))}
         </div>
       </div>
       <div style={{ marginBottom: 24 }}>
         <div style={{ ...S.label, marginBottom: 6 }}>DISPLAY ORIENTATION</div>
-        <p style={{ ...S.p, fontSize: 11 }}>Landscape is the default for kitchen tablets. Portrait stacks the layout vertically for fridge or tall screens.</p>
+        <p style={{ ...S.p, fontSize: 'var(--fs-xs)' }}>Landscape is the default for kitchen tablets. Portrait stacks the layout vertically for fridge or tall screens.</p>
         <div style={{ display: 'flex', gap: 8 }}>
           {[{ id: 'landscape', label: 'Landscape', desc: '⬛ Wide' }, { id: 'portrait', label: 'Portrait', desc: '▬ Tall' }].map(o => (
             <button
               key={o.id}
-              style={{ ...(displayOrientation === o.id ? S.btnPrimary : S.btn), flex: 1, padding: '14px 4px', fontSize: 12 }}
+              style={{ ...(displayOrientation === o.id ? S.btnPrimary : S.btn), flex: 1, padding: '14px 4px', fontSize: 'var(--fs-sm)' }}
               onClick={() => onChangeDisplayOrientation(o.id)}
             >
               <div style={{ fontWeight: 'bold' }}>{o.label}</div>
-              <div style={{ fontSize: 10, opacity: 0.7 }}>{o.desc}</div>
+              <div style={{ fontSize: 'var(--fs-2xs)', opacity: 0.7 }}>{o.desc}</div>
             </button>
           ))}
         </div>
       </div>
       <div>
         <div style={{ ...S.label, marginBottom: 6 }}>ADMIN PIN</div>
-        <p style={{ ...S.p, fontSize: 11 }}>Lock Settings, Reset, and Import behind a 4-digit PIN. Leave blank for no lock.</p>
+        <p style={{ ...S.p, fontSize: 'var(--fs-xs)' }}>Lock Settings, Reset, and Import behind a 4-digit PIN. Leave blank for no lock.</p>
         <input
           type="password"
           inputMode="numeric"
@@ -948,9 +1123,9 @@ function TabDisplay({ crtEnabled, onToggleCrt, uiScale, onChangeUiScale, animate
           value={adminPin}
           onChange={e => onChangeAdminPin(e.target.value.replace(/\D/g, ''))}
           placeholder="No PIN set"
-          style={{ ...S.input, width: 120, letterSpacing: 6, fontSize: 18, textAlign: 'center' }}
+          style={{ ...S.input, width: 120, letterSpacing: 6, fontSize: 'var(--fs-lg)', textAlign: 'center' }}
         />
-        {adminPin && <div style={{ color: '#5a5a7a', fontSize: 10, marginTop: 4 }}>{adminPin.length === 4 ? 'PIN set' : `${adminPin.length}/4 digits`}</div>}
+        {adminPin && <div style={{ color: '#5a5a7a', fontSize: 'var(--fs-2xs)', marginTop: 4 }}>{adminPin.length === 4 ? 'PIN set' : `${adminPin.length}/4 digits`}</div>}
       </div>
     </div>
   );
@@ -976,6 +1151,7 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
   const [customRewards, setCustomRewards] = useState(initialConfig?.customRewards ?? []);
   const [crtEnabled, setCrtEnabled] = useState(initialConfig?.crtEnabled ?? true);
   const [uiScale, setUiScale] = useState(initialConfig?.uiScale ?? 'mini');
+  const [deviceScale, setDeviceScale] = useState(getDeviceScale);
   const [animatedBg, setAnimatedBg] = useState(initialConfig?.animatedBg ?? true);
   const [weekStartDay, setWeekStartDay] = useState(initialConfig?.weekStartDay ?? 1);
   const [confirmChores, setConfirmChores] = useState(initialConfig?.confirmChores ?? false);
@@ -1032,6 +1208,16 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
     setChoreOverrides(prev => ({ ...prev, [id]: ov }));
   }
 
+  function updateCustomChore(id, updated) {
+    setCustomChores(prev => prev.map(c => c.id === id ? { ...c, ...(choreOverrides[id] || {}), ...updated } : c));
+    setChoreOverrides(prev => { const next = { ...prev }; delete next[id]; return next; });
+  }
+
+  function removeCustomChore(id) {
+    setCustomChores(prev => prev.filter(c => c.id !== id));
+    setChoreOverrides(prev => { const next = { ...prev }; delete next[id]; return next; });
+  }
+
   function toggleReward(id) {
     setEnabledRewards(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; });
   }
@@ -1072,7 +1258,7 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
           <div style={S.header}>
             <span style={S.title}>⚔ EDIT SETTINGS</span>
             {onCancel && (
-              <button style={{ ...S.btn, padding: '4px 10px', fontSize: 11 }} onClick={onCancel}>✕ Cancel</button>
+              <button style={{ ...S.btn, padding: '4px 10px', fontSize: 'var(--fs-xs)' }} onClick={onCancel}>✕ Cancel</button>
             )}
           </div>
           <div style={{ display: 'flex', borderBottom: '1px solid #2a2a4a', flexShrink: 0 }}>
@@ -1080,11 +1266,12 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
               <button
                 key={tab}
                 style={{
-                  flex: 1, padding: '9px 2px', fontSize: 10, letterSpacing: 0.5, cursor: 'pointer',
+                  flex: 1, padding: '9px 4px', fontSize: 'var(--fs-xs)', letterSpacing: 0.5, cursor: 'pointer',
                   background: activeTab === tab ? '#1e1e3e' : 'transparent',
                   border: 'none',
                   borderBottom: activeTab === tab ? '2px solid #f5c870' : '2px solid transparent',
                   color: activeTab === tab ? '#f5c870' : '#5a5a8a',
+                  minHeight: 'var(--touch-min)', touchAction: 'manipulation',
                 }}
                 onClick={() => setActiveTab(tab)}
               >
@@ -1109,7 +1296,8 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
                 choreOverrides={choreOverrides} onOverride={overrideChore}
                 customChores={customChores}
                 onAddCustom={c => setCustomChores(prev => [...prev, c])}
-                onRemoveCustom={id => setCustomChores(prev => prev.filter(c => c.id !== id))}
+                onRemoveCustom={removeCustomChore}
+                onUpdateCustom={updateCustomChore}
               />
             ) : activeTab === 'rewards' ? (
               <RewardSection
@@ -1129,6 +1317,7 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
               <TabDisplay
                 crtEnabled={crtEnabled} onToggleCrt={() => setCrtEnabled(v => !v)}
                 uiScale={uiScale} onChangeUiScale={setUiScale}
+                deviceScale={deviceScale} onChangeDeviceScale={v => { saveDeviceScale(v); setDeviceScale(v); }}
                 animatedBg={animatedBg} onToggleAnimatedBg={() => setAnimatedBg(v => !v)}
                 weekStartDay={weekStartDay} onChangeWeekStartDay={setWeekStartDay}
                 confirmChores={confirmChores} onToggleConfirmChores={() => setConfirmChores(v => !v)}
@@ -1139,7 +1328,7 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
             )}
           </div>
           <div style={S.footer}>
-            <span style={{ color: '#5a5a8a', fontSize: 11 }}>{players.length} hero{players.length !== 1 ? 'es' : ''}</span>
+            <span style={{ color: '#5a5a8a', fontSize: 'var(--fs-xs)' }}>{players.length} hero{players.length !== 1 ? 'es' : ''}</span>
             <button style={S.btnPrimary} onClick={handleLaunch}>Save Changes ✓</button>
           </div>
         </div>
@@ -1188,7 +1377,8 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
               onOverride={overrideChore}
               customChores={customChores}
               onAddCustom={c => setCustomChores(prev => [...prev, c])}
-              onRemoveCustom={id => setCustomChores(prev => prev.filter(c => c.id !== id))}
+              onRemoveCustom={removeCustomChore}
+              onUpdateCustom={updateCustomChore}
               onBack={() => { setPlayerIdx(players.length - 1); setStep(2); }}
               onNext={() => setStep(4)}
             />
@@ -1223,7 +1413,7 @@ export default function SetupWizard({ onComplete, onCancel, initialConfig }) {
         {step === 1 && (
           <div style={S.footer}>
             <button style={S.btn} onClick={() => setStep(0)}>← Back</button>
-            <span style={{ color: '#5a5a8a', fontSize: 11 }}>tap a number above</span>
+            <span style={{ color: '#5a5a8a', fontSize: 'var(--fs-xs)' }}>tap a number above</span>
           </div>
         )}
       </div>

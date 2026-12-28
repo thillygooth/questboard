@@ -1,4 +1,4 @@
-import { MONSTERS, REWARDS, LOOT_TABLE, TITLES, POWER_UPS } from './data';
+import { ALL_CHORES, MONSTERS, REWARDS, LOOT_TABLE, TITLES, POWER_UPS } from './data';
 
 // ── Dungeon map ────────────────────────────────────────────────────────────────
 
@@ -104,14 +104,53 @@ export function getTileAt(grid, gx, gy) {
   return grid[gy][gx];
 }
 
+function floorSnapshot(mapState) {
+  return {
+    grid: mapState.grid,
+    pos: mapState.pos,
+    startPos: mapState.startPos,
+    stairsUpPos: mapState.stairsUpPos,
+    stairsDownPos: mapState.stairsDownPos,
+    keyPos: mapState.keyPos,
+    chestPos: mapState.chestPos,
+    explored: [...(mapState.explored || [])],
+    activeMonster: mapState.activeMonster || null,
+    hasKey: !!mapState.hasKey,
+    lockedChestOpened: !!mapState.lockedChestOpened,
+  };
+}
+
+function mapFromFloorSnapshot(base, floor, snap, dayKey) {
+  return {
+    ...base,
+    grid: snap.grid,
+    pos: snap.pos || snap.startPos,
+    startPos: snap.startPos,
+    stairsUpPos: snap.stairsUpPos,
+    stairsDownPos: snap.stairsDownPos,
+    keyPos: snap.keyPos,
+    chestPos: snap.chestPos,
+    explored: snap.explored || [ `${(snap.startPos || [0,0])[0]},${(snap.startPos || [0,0])[1]}` ],
+    activeMonster: snap.activeMonster || null,
+    dayKey,
+    floor,
+    hasKey: !!snap.hasKey,
+    lockedChestOpened: !!snap.lockedChestOpened,
+  };
+}
+
 export function initDungeonMap(dayKey, floor = 1) {
   const data = generateFloor(dayKey, floor);
   if (floor > 1) data.grid[data.stairsUpPos[1]][data.stairsUpPos[0]] = 'stairs_up';
   const [sx, sy] = data.startPos;
-  return {
+  const base = {
     grid: data.grid,
     pos: data.startPos,
     startPos: data.startPos,
+    stairsUpPos: data.stairsUpPos,
+    stairsDownPos: data.stairsDownPos,
+    keyPos: data.keyPos,
+    chestPos: data.chestPos,
     explored: [`${sx},${sy}`],
     pendingMoves: 0,
     activeMonster: null,
@@ -119,7 +158,10 @@ export function initDungeonMap(dayKey, floor = 1) {
     floor,
     hasKey: false,
     lockedChestOpened: false,
+    floors: {},
   };
+  base.floors[floor] = floorSnapshot(base);
+  return base;
 }
 
 export function dungeonMoveResult(mapState, dx, dy, dayKey, playerMode, luckLevel) {
@@ -147,16 +189,30 @@ export function dungeonMoveResult(mapState, dx, dy, dayKey, playerMode, luckLeve
   // Stairs always trigger
   if (roomType === 'stairs_down') {
     const nf = floor + 1;
-    const data = generateFloor(dayKey, nf);
-    data.grid[data.stairsUpPos[1]][data.stairsUpPos[0]] = 'stairs_up';
-    const [nsx, nsy] = data.startPos;
-    return { newMap: { ...mapState, grid: data.grid, pos: data.startPos, startPos: data.startPos, explored: [`${nsx},${nsy}`], pendingMoves: mapState.pendingMoves - 1, activeMonster: null, floor: nf, hasKey: false, lockedChestOpened: false }, goldDelta: 0, event: { kind: 'stairs_down', label: `Descended to floor ${nf}` } };
+    const floors = { ...(mapState.floors || {}) };
+    floors[floor] = floorSnapshot({ ...mapState, pos: [nx, ny] });
+    let next = floors[nf];
+    if (!next) {
+      const data = generateFloor(dayKey, nf);
+      data.grid[data.stairsUpPos[1]][data.stairsUpPos[0]] = 'stairs_up';
+      const [nsx, nsy] = data.startPos;
+      next = { grid: data.grid, pos: data.startPos, startPos: data.startPos, stairsUpPos: data.stairsUpPos, stairsDownPos: data.stairsDownPos, keyPos: data.keyPos, chestPos: data.chestPos, explored: [`${nsx},${nsy}`], activeMonster: null, hasKey: false, lockedChestOpened: false };
+      floors[nf] = next;
+    }
+    return { newMap: { ...mapFromFloorSnapshot(mapState, nf, next, dayKey), pendingMoves: mapState.pendingMoves - 1, floors }, goldDelta: 0, event: { kind: 'stairs_down', label: `Descended to floor ${nf}` } };
   }
   if (roomType === 'stairs_up' && floor > 1) {
     const nf = floor - 1;
-    const data = generateFloor(dayKey, nf);
-    const [nsx, nsy] = data.startPos;
-    return { newMap: { ...mapState, grid: data.grid, pos: data.startPos, startPos: data.startPos, explored: [`${nsx},${nsy}`], pendingMoves: mapState.pendingMoves - 1, activeMonster: null, floor: nf, hasKey: false, lockedChestOpened: false }, goldDelta: 0, event: { kind: 'stairs_up', label: `Ascended to floor ${nf}` } };
+    const floors = { ...(mapState.floors || {}) };
+    floors[floor] = floorSnapshot({ ...mapState, pos: [nx, ny] });
+    let next = floors[nf];
+    if (!next) {
+      const data = generateFloor(dayKey, nf);
+      const [nsx, nsy] = data.startPos;
+      next = { grid: data.grid, pos: data.startPos, startPos: data.startPos, stairsUpPos: data.stairsUpPos, stairsDownPos: data.stairsDownPos, keyPos: data.keyPos, chestPos: data.chestPos, explored: [`${nsx},${nsy}`], activeMonster: null, hasKey: false, lockedChestOpened: false };
+      floors[nf] = next;
+    }
+    return { newMap: { ...mapFromFloorSnapshot(mapState, nf, next, dayKey), pendingMoves: mapState.pendingMoves - 1, floors }, goldDelta: 0, event: { kind: 'stairs_up', label: `Ascended to floor ${nf}` } };
   }
 
   // Safety: block movement while in active dungeon combat
@@ -194,7 +250,10 @@ export function dungeonMoveResult(mapState, dx, dy, dayKey, playerMode, luckLeve
     event = { kind: 'locked_chest', label: 'Unlocked the bonus chest!', gold: goldDelta };
   }
 
-  return { newMap: { ...mapState, pos: [nx, ny], explored: newExplored, pendingMoves: mapState.pendingMoves - 1, activeMonster: newActiveMonster, hasKey, lockedChestOpened }, goldDelta, event };
+  const floors = { ...(mapState.floors || {}) };
+  const newMap = { ...mapState, pos: [nx, ny], explored: newExplored, pendingMoves: mapState.pendingMoves - 1, activeMonster: newActiveMonster, hasKey, lockedChestOpened, floors };
+  floors[floor] = floorSnapshot(newMap);
+  return { newMap, goldDelta, event };
 }
 
 export function todayKey() {
@@ -250,6 +309,49 @@ export function getChoresFor(player, chores) {
   const isKid = player.mode === 'kids';
   return chores
     .filter(c => c.who === 'all' || (isKid ? c.who === 'kids' : c.who === 'adults'));
+}
+
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// Weekly chores can be pinned to a day of week (dow: 0-6), monthly chores to a
+// day of month (dom: 1-31). Unset means the chore is available all week/month.
+export function isChoreDueToday(chore, date = new Date()) {
+  if (chore.freq === 'weekly' && Number.isInteger(chore.dow)) return date.getDay() === chore.dow;
+  if (chore.freq === 'monthly' && Number.isInteger(chore.dom)) return date.getDate() === chore.dom;
+  return true;
+}
+
+export function choreDueLabel(chore) {
+  if (chore.freq === 'weekly' && Number.isInteger(chore.dow)) return DAY_SHORT[chore.dow];
+  if (chore.freq === 'monthly' && Number.isInteger(chore.dom)) {
+    const n = chore.dom;
+    const suffix = (n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+    return `${n}${suffix}`;
+  }
+  return null;
+}
+
+// Build today's visible chores from config: defaults + custom entries, with
+// overrides (including name/desc/due-day/deleted) applied uniformly.
+export function buildActiveChores(config, date = new Date()) {
+  if (!config) return [];
+  const todayIsWeekend = [0, 6].includes(date.getDay());
+  const enabled = new Set(config.enabledChores ?? ALL_CHORES.map(c => c.id));
+  const defaults = new Set(ALL_CHORES.map(c => c.id));
+  const overrides = config.choreOverrides ?? {};
+  const entries = [
+    ...ALL_CHORES.map(c => ({ ...c, ...(overrides[c.id] || {}) })),
+    ...(config.customChores ?? []).map(c => ({ ...c, ...(overrides[c.id] || {}) })),
+  ];
+  return entries.filter(c => {
+    if (c.deleted) return false;
+    if (defaults.has(c.id) && !enabled.has(c.id)) return false;
+    if (c.freq === 'daily') {
+      const days = c.days ?? 'both';
+      return days === 'both' || (days === 'weekday' && !todayIsWeekend) || (days === 'weekend' && todayIsWeekend);
+    }
+    return isChoreDueToday(c, date);
+  });
 }
 
 export function getRewardsFor(player, rewards) {

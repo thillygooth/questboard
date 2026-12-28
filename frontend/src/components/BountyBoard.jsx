@@ -60,8 +60,8 @@ export default function BountyBoard({ players, selectedPlayerId, bounties = [], 
               ))}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 12, marginBottom: 12, alignItems: 'flex-start' }}>
-            <div style={{ flex: 1 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 12, alignItems: 'flex-start' }}>
+            <div style={{ flex: '1 1 180px', minWidth: 0 }}>
               <div className="bounty-form-label">Gold Reward</div>
               <input
                 type="number"
@@ -75,7 +75,7 @@ export default function BountyBoard({ players, selectedPlayerId, bounties = [], 
                 You have {creatorGold}g — locked in until claimed or canceled
               </div>
             </div>
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: '1 1 180px', minWidth: 0 }}>
               <div className="bounty-form-label">Assign To</div>
               <select
                 className="bounty-input"
@@ -154,13 +154,13 @@ export default function BountyBoard({ players, selectedPlayerId, bounties = [], 
 
       {recent.length > 0 && (
         <>
-          <div className="section-label" style={{ marginTop: 16 }}>✓ Recently Completed</div>
+          <div className="section-label" style={{ marginTop: 'var(--sp-lg)' }}>✓ Recently Completed</div>
           {recent.map(bounty => {
             const completer = players.find(p => p.id === bounty.completedBy);
             const creator = players.find(p => p.id === bounty.createdBy);
             return (
               <div key={bounty.id} className="bounty-card bounty-card-done">
-                <span style={{ fontSize: 16, flexShrink: 0 }}>{bounty.icon}</span>
+                <span style={{ fontSize: 'var(--fs-lg)', flexShrink: 0 }}>{bounty.icon}</span>
                 <div className="bounty-card-info">
                   <div className="bounty-title">{bounty.title}</div>
                   <div className="bounty-meta">

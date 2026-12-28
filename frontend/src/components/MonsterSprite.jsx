@@ -5,7 +5,6 @@ import React, { useState, useEffect } from 'react';
 // parent re-render (e.g. a gold/xp change) from reconciling the sprite needlessly.
 function MonsterSprite({ src, sheetW, sheetH, frameSize = 64, frames = 4, fps = 6, display = 48, filter, offsetY = 0 }) {
   const [frame, setFrame] = useState(0);
-  const scale = display / frameSize;
   const isStatic = frames <= 1;
 
   useEffect(() => {
@@ -14,15 +13,24 @@ function MonsterSprite({ src, sheetW, sheetH, frameSize = 64, frames = 4, fps = 
     return () => clearInterval(id);
   }, [frames, fps, isStatic]);
 
+  // Design-unit size scaled by the responsive --sprite-scale variable. The
+  // sprite sheet is positioned with percentages so it stays pixel-perfect at
+  // any rendered length without JS pixel math.
+  const size = `calc(var(--sprite-scale) * ${display}px)`;
+  const sheetCols = sheetW / frameSize;
+  const sheetRows = sheetH / frameSize;
+  const posX = sheetCols > 1 ? (frame / (sheetCols - 1)) * 100 : 0;
+  const posY = sheetRows > 1 ? ((offsetY / frameSize) / (sheetRows - 1)) * 100 : 0;
+
   return (
     <div
       className={isStatic ? 'monster-idle' : undefined}
       style={{
-        width: display,
-        height: display,
+        width: size,
+        height: size,
         backgroundImage: `url('${src}')`,
-        backgroundSize: `${sheetW * scale}px ${sheetH * scale}px`,
-        backgroundPosition: `${-(frame * display)}px ${-(offsetY * scale)}px`,
+        backgroundSize: `${sheetCols * 100}% ${sheetRows * 100}%`,
+        backgroundPosition: `${posX}% ${posY}%`,
         backgroundRepeat: 'no-repeat',
         imageRendering: 'pixelated',
         flexShrink: 0,

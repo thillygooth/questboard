@@ -7,7 +7,35 @@ const VIEW_W = 17;     // viewport width in tiles (odd = player centred)
 const VIEW_H = 11;     // viewport height in tiles
 const HALF_W = 8;      // Math.floor(VIEW_W / 2)
 const HALF_H = 5;      // Math.floor(VIEW_H / 2)
-const CELL   = 44;     // px per tile
+const CELL   = 44;     // fallback px per tile (real size is viewport-derived)
+
+// Choose a tile size that keeps the whole 17×11 map inside the current
+// viewport, leaving room for the sidebars on landscape tablets and stacking
+// above/below the map on narrow screens.
+function calcCellSize() {
+  const w = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+  const h = (typeof window !== 'undefined' && window.innerHeight) || 800;
+  const sideReserve = w > 900 ? Math.min(460, w * 0.36) + 64 : 36;
+  const fromW = (w - sideReserve) / VIEW_W;
+  const fromH = (h - 220) / VIEW_H;
+  return Math.max(20, Math.min(CELL + 8, Math.floor(Math.min(fromW, fromH))));
+}
+
+function useResponsiveCellSize(explicit) {
+  const [size, setSize] = useState(() => explicit ?? calcCellSize());
+  useEffect(() => {
+    if (explicit != null) return;
+    const update = () => setSize(calcCellSize());
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, [explicit]);
+  return explicit ?? size;
+}
 
 // Hero class tile indices derived from data.js so they can never drift.
 // Classes with non-numeric tiles (ranger, frost_knight) fall back to warrior.
@@ -246,7 +274,8 @@ function currentTileDesc(tileType, dungeonMap) {
   }
 }
 
-export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDungeonMaps = {}, onMove, cellSize = CELL }) {
+export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDungeonMaps = {}, onMove, cellSize: explicitCellSize }) {
+  const cellSize = useResponsiveCellSize(explicitCellSize);
   if (!dungeonMap?.grid || !player) return null;
   const { grid, pos, explored, pendingMoves, activeMonster, floor = 1 } = dungeonMap;
   // Build a Set once per render so the 187-cell viewport loop does O(1) lookups
@@ -270,8 +299,12 @@ export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDun
 
   const canMoveTo = (dx, dy) => canMove && getTileAt(grid, px + dx, py + dy) !== 'wall';
 
-  const gridW = VIEW_W * cellSize;  // px — no gap between tiles
-  const gridH = VIEW_H * cellSize;
+  // +6 px accounts for the 3px border on each side (box-sizing: border-box),
+  // keeping the 17×11 tile tracks from clipping inside the frame.
+  const gridW = VIEW_W * cellSize + 6;
+  const gridH = VIEW_H * cellSize + 6;
+  // D-pad buttons stay comfortably tappable even when tiles get small.
+  const dpadBtn = Math.max(40, Math.min(cellSize, 58));
 
   return (
     <div className="dmap-tab-layout">
@@ -308,13 +341,13 @@ export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDun
             { icon: '★', color: '#50c870', label: 'Start'        },
           ].map(({ icon, color, label }) => (
             <div key={label} className="dmap-legend-row">
-              <span style={{ color, fontFamily: 'var(--pixel)', fontSize: 10 }}>{icon}</span>
+              <span style={{ color, fontFamily: 'var(--pixel)', fontSize: 'var(--fs-xs)' }}>{icon}</span>
               <span className="dmap-legend-label">{label}</span>
             </div>
           ))}
         </div>
 
-        <div className="dmap-sidebar-title" style={{ marginTop: 14 }}>STATUS</div>
+        <div className="dmap-sidebar-title" style={{ marginTop: 'var(--sp-lg)' }}>STATUS</div>
         <div className="dmap-status">
           <div className="dmap-status-row">
             <span className="dmap-status-label">Floor:</span>
@@ -337,9 +370,9 @@ export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDun
           {(() => {
             const desc = currentTileDesc(getTileAt(grid, px, py), dungeonMap);
             return desc ? (
-              <div className="dmap-status-row" style={{ marginTop: 4, flexWrap: 'wrap' }}>
+              <div className="dmap-status-row" style={{ marginTop: 'var(--sp)', flexWrap: 'wrap' }}>
                 <span className="dmap-status-label">Tile:</span>
-                <span className="dmap-status-val" style={{ fontSize: 8, color: inCombat ? '#ff7060' : undefined }}>{desc}</span>
+                <span className="dmap-status-val" style={{ fontSize: 'var(--fs-2xs)', color: inCombat ? '#ff7060' : undefined }}>{desc}</span>
               </div>
             ) : null;
           })()}
@@ -348,7 +381,7 @@ export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDun
         {/* Party positions */}
         {allPlayers.filter(p => p.id !== player.id && allDungeonMaps[p.id]).length > 0 && (
           <>
-            <div className="dmap-sidebar-title" style={{ marginTop: 14 }}>PARTY</div>
+            <div className="dmap-sidebar-title" style={{ marginTop: 'var(--sp-lg)' }}>PARTY</div>
             <div className="dmap-status">
               {allPlayers.map((p, idx) => {
                 if (p.id === player.id) return null;
@@ -413,7 +446,7 @@ export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDun
       <div className="dmap-center">
         <div className="dmap-title-row">
           <span className="dmap-main-title">⚔ {player.name}&apos;s Dungeon</span>
-          <span style={{ fontFamily: 'var(--pixel)', fontSize: 9, color: '#b88cff', marginLeft: 10 }}>Floor {floor}</span>
+          <span style={{ fontFamily: 'var(--pixel)', fontSize: 'var(--fs-xs)', color: '#b88cff', marginLeft: 'var(--sp)' }}>Floor {floor}</span>
         </div>
 
         {/* Viewport wrapper — positions the torch-light overlay and d-pad relative to the grid */}
@@ -492,28 +525,28 @@ export default function DungeonMap({ player, dungeonMap, allPlayers = [], allDun
           {/* D-pad — overlaid inside the dungeon map */}
           <div className="dmap-dpad" style={{
             position:  'absolute',
-            bottom:    12,
+            bottom:    8,
             left:      '50%',
             transform: 'translateX(-50%)',
             zIndex:    10,
           }}>
             <div className="dmap-dpad-row">
-              <button className="dmap-btn" style={{ width: cellSize, height: cellSize - 4 }}
+              <button className="dmap-btn" style={{ width: dpadBtn, height: dpadBtn - 4 }}
                 onClick={() => onMove(0, -1)} disabled={!canMoveTo(0, -1)}>▲</button>
             </div>
             <div className="dmap-dpad-row">
-              <button className="dmap-btn" style={{ width: cellSize, height: cellSize - 4 }}
+              <button className="dmap-btn" style={{ width: dpadBtn, height: dpadBtn - 4 }}
                 onClick={() => onMove(-1, 0)} disabled={!canMoveTo(-1, 0)}>◀</button>
-              <div style={{ width: cellSize, height: cellSize - 4, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <span style={{ fontFamily: 'var(--pixel)', fontSize: 9, color: pendingMoves > 0 ? '#80c8ff' : 'var(--text2)' }}>
+              <div style={{ width: dpadBtn, height: dpadBtn - 4, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{ fontFamily: 'var(--pixel)', fontSize: 'var(--fs-2xs)', color: pendingMoves > 0 ? '#80c8ff' : 'var(--text2)' }}>
                   {pendingMoves > 0 ? `⚡${pendingMoves}` : '·'}
                 </span>
               </div>
-              <button className="dmap-btn" style={{ width: cellSize, height: cellSize - 4 }}
+              <button className="dmap-btn" style={{ width: dpadBtn, height: dpadBtn - 4 }}
                 onClick={() => onMove(1, 0)} disabled={!canMoveTo(1, 0)}>▶</button>
             </div>
             <div className="dmap-dpad-row">
-              <button className="dmap-btn" style={{ width: cellSize, height: cellSize - 4 }}
+              <button className="dmap-btn" style={{ width: dpadBtn, height: dpadBtn - 4 }}
                 onClick={() => onMove(0, 1)} disabled={!canMoveTo(0, 1)}>▼</button>
             </div>
           </div>

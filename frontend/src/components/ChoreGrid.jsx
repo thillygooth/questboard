@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { getChoresFor, choreDoneKey, isChoreDoneForPlayer, getChoreClaimant } from '../logic';
+import { getChoresFor, isChoreDoneForPlayer, getChoreClaimant, choreDueLabel } from '../logic';
 import TileSprite from './TileSprite';
 
 function dmgClass(p) {
@@ -24,21 +24,26 @@ const ChoreCard = React.memo(function ChoreCard({ chore, isDone, claimedName, ca
     }
   }
 
+  const dueLabel = choreDueLabel(chore);
   return (
     <div
       className={`chore ${chore.freq}${isDone ? ' done' : ''}${canUndo ? ' undoable' : ''}${isBonus ? ' bonus' : ''}`}
       onClick={handleClick}
-      title={canUndo ? 'Tap to undo' : undefined}
+      title={chore.desc || (canUndo ? 'Tap to undo' : undefined)}
     >
       <div className="chore-top">
         <TileSprite tile={chore.icon} scale={2} />
-        {isBonus && <span className="bonus-badge">⭐2x</span>}
-        <span className={`pts-badge ${dmgClass(chore.pts)}`}>
-          <TileSprite tile={118} display={10} />
-          {chore.pts}
+        <span className="chore-badges">
+          {isBonus && <span className="bonus-badge">⭐2x</span>}
+          {dueLabel && <span className="due-badge" title={`Due ${dueLabel}`}>📅 {dueLabel}</span>}
+          <span className={`pts-badge ${dmgClass(chore.pts)}`}>
+            <TileSprite tile={118} display={10} />
+            {chore.pts}
+          </span>
         </span>
       </div>
       <div className="chore-name">{chore.name}{chore.mode === 'solo' && <span className="solo-badge">ALL</span>}</div>
+      {chore.desc && <div className="chore-desc">{chore.desc}</div>}
       {isDone && (
         <div className="done-by">{canUndo ? '↩ undo' : `✔ ${claimedName || 'done'}`}</div>
       )}

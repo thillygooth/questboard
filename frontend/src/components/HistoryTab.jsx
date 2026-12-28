@@ -28,6 +28,7 @@ const TYPE_TILE = {
   bounty_post:      89,
   bounty_complete:  89,
   bounty_cancel:    89,
+  powerup:         114,
 };
 
 export default function HistoryTab({ history, players, weeklyGold = {} }) {
@@ -79,11 +80,12 @@ export default function HistoryTab({ history, players, weeklyGold = {} }) {
               case 'bounty_post':     action = 'posted bounty'; pts = `(-${h.pts}g held)`; break;
               case 'bounty_complete': action = 'completed bounty'; pts = `(+${h.pts}g)`; break;
               case 'bounty_cancel':   action = 'canceled bounty'; pts = `(+${h.pts}g back)`; break;
+              case 'powerup':         action = 'activated'; pts = h.icon || '⚡'; break;
               default:                action = 'slew'; pts = h.pts != null ? `(+${h.pts} gold${h.lucky ? ' LUCKY' : ''})` : ''; break;
             }
             return (
               <div key={i} className="redeemed-item">
-                <TileSprite tile={tile} display={14} />
+                <TileSprite tile={tile} display={18} />
                 <span>
                   <span className="redeemed-name">{h.player}</span> {action}{' '}
                   <span className="redeemed-name">{h.name}</span> {pts}
@@ -97,11 +99,11 @@ export default function HistoryTab({ history, players, weeklyGold = {} }) {
 
       {rewardHist.length > 0 && (
         <>
-          <div className="section-label" style={{ marginTop: 24 }}>Rewards redeemed</div>
+          <div className="section-label" style={{ marginTop: 'var(--sp-lg)' }}>Rewards redeemed</div>
           <div className="redeemed-list">
             {rewardHist.map((h, i) => (
               <div key={i} className="redeemed-item">
-                <TileSprite tile={41} display={14} />
+                <TileSprite tile={41} display={18} />
                 <span>
                   <span className="redeemed-name">{h.player}</span> redeemed{' '}
                   <span className="redeemed-name">{h.name}</span>{' '}
@@ -116,13 +118,13 @@ export default function HistoryTab({ history, players, weeklyGold = {} }) {
 
       {players && players.length > 0 && (
         <>
-          <div className="section-label" style={{ marginTop: 24 }}>Weekly leaderboard</div>
+          <div className="section-label" style={{ marginTop: 'var(--sp-lg)' }}>Weekly leaderboard</div>
           <div className="redeemed-list">
             {[...players]
               .sort((a, b) => (weeklyGold[b.id] || 0) - (weeklyGold[a.id] || 0))
               .map((p, i) => (
                 <div key={p.id} className="redeemed-item">
-                  <span style={{ fontSize: 14, minWidth: 20 }}>{['🥇','🥈','🥉','4️⃣','5️⃣','6️⃣'][i]}</span>
+                  <span style={{ fontSize: 'var(--fs-lg)', minWidth: '1.4em' }}>{['🥇','🥈','🥉','4️⃣','5️⃣','6️⃣'][i]}</span>
                   <span>
                     <span className="redeemed-name">{p.name}</span>{' '}
                     <span style={{ color: '#f5c870' }}>{weeklyGold[p.id] || 0} gold</span> this week

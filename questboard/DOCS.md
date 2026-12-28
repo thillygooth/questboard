@@ -76,7 +76,15 @@ You can toggle any chore between ALL and 1P in Settings using the green ALL / pi
 
 ### Custom Chores
 
-Add your own chores in Settings → Chores → "+ Add custom chore". Set the name, icon, points, frequency (daily/weekly/monthly), and mode (ALL shared or 1P per player).
+Pre-supplied chores are just a starting set — every chore can be edited (✎) or removed (✕) in **Settings → Quests**, and removed pre-supplied chores can be restored at any time. Use **+ Add custom chore** to create your own with a name, icon, optional description, points, frequency (daily/weekly/monthly), who it applies to, and mode (ALL shared or 1P per player). Descriptions appear on the quest card and on hover. Search and Collapse/Expand controls help when you have a long list.
+
+### Due Dates
+
+Weekly and monthly chores can be pinned to a specific day in the chore editor (✎):
+
+- **Weekly** — choose a day of week (e.g. Tuesday for bins put out the night before Wednesday pickup). The quest appears on that day only.
+- **Monthly** — choose a day of month (e.g. the 15th for "Wash the car"). The quest appears on that date only.
+- Leaving the due day as **Any day** keeps the quest available all week/month. Due days are shown on the quest card with a 📅 badge.
 
 ### Bonus Chore
 
@@ -210,6 +218,26 @@ Each level increases:
 XP and levels never reset (except prestige).
 
 ---
+
+## UI Scale (Per Device)
+
+Settings → Display sets the **default** UI scale (Mini 100%, Heroic 125%, Epic 150%) for the household. Scaling is proportional (CSS variables / responsive layout), not browser zoom or a global transform, so everything still fits the viewport. Each phone or tablet can override that locally via the 🔍 scale button in the top bar (or "This Device Only" in Settings → Display). Device choices are stored in that browser's local storage, so kids' tablets can use Heroic or Epic while parents' phones stay on Mini without changing anyone else's view. Choose **Use shared default** to follow the household setting again.
+
+## Kitchen Tablet & Touchscreen Layout
+
+- **One vertical scroll owner:** `#root` fills the viewport (`100dvh`), owns `overflow-y: auto` with `touch-action: pan-y` and `-webkit-overflow-scrolling: touch`, and the main header sticks to the top while the board scrolls beneath it. This works in kiosk browsers and inside an iframe where document-level scrolling is often suppressed.
+- **Viewport-proportional sizing:** typography, spacing, card grids, sprites, HP/XP bars, dungeon tiles, and touch targets derive from CSS `clamp()` / custom properties tied to the real viewport. The Mini/Heroic/Epic setting feeds a proportional `--ui-scale` variable instead of browser zoom or a global CSS transform.
+- **Landscape tablets first:** player cards, chore/reward grids, and the dungeon map reflow across breakpoints; the dungeon tile size is recalculated on resize so the 17×11 map stays inside the viewport. Portrait mode and narrow screens stack player cards and quest sections.
+- **Touch usability:** primary controls have a minimum 44px target, buttons use `touch-action: manipulation` (so swipes still scroll), hover tooltips on badges/overkill also respond to tap/press, and the Settings / Save Data modals use a single internal touch-scrollable body with safe-area padding.
+- **No manual zoom:** the viewport meta disables pinch scaling; scale is controlled through the in-app UI scale options.
+
+## Save Data: Selective Backup, Import & Reset
+
+The **Save Data** button in the top bar opens three tools:
+
+- **Export** — tick the state and/or config sections you want to back up, then download or copy the JSON. A live preview makes it easy to edit by hand.
+- **Import / Restore** — load a file or paste/edit JSON, then pick which sections to merge back. Partial backups (state-only, config-only, or hand-edited) are accepted; invalid sections are skipped with a warning instead of rejecting the whole file. Unselected data is never overwritten.
+- **Selective Reset** — reset just history, dungeon maps, monster damage, badges, gold/XP, power-ups, bounties, or chore completions without touching the rest of your save.
 
 ## Reset Week Button
 

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
-import { ALL_CHORES, REWARDS, BADGES, MONSTER_TAUNTS, POWER_UPS, OVERKILL_CHARGE_GOAL, POWER_TOKEN_CAP, POWER_TOKEN_CHOICES } from './data';
-import { todayKey, weekKey, monthKey, dateSeededMonster, getLevelFromXP, critChanceForLevel, luckForLevel, streakMultiplier, dailyBonusChoreId, rollLoot, checkNewBadges, getPlayerTitle, getTitleForBadge, isPowerUpActive, getActivePowerUps, cleanExpiredPowerUps, checkPowerUpTriggers, choreDoneKey, isChoreDoneForPlayer, initDungeonMap, dungeonMoveResult, generateFloor, isVacationDay } from './logic';
+import { REWARDS, BADGES, MONSTER_TAUNTS, POWER_UPS, OVERKILL_CHARGE_GOAL, POWER_TOKEN_CAP, POWER_TOKEN_CHOICES } from './data';
+import { todayKey, weekKey, monthKey, dateSeededMonster, getLevelFromXP, critChanceForLevel, luckForLevel, streakMultiplier, dailyBonusChoreId, rollLoot, checkNewBadges, getPlayerTitle, getTitleForBadge, isPowerUpActive, getActivePowerUps, cleanExpiredPowerUps, checkPowerUpTriggers, getChoresFor, choreDoneKey, buildActiveChores, initDungeonMap, dungeonMoveResult, isVacationDay } from './logic';
+import { defaultStateValues } from './backup';
+import { getDeviceScale, saveDeviceScale } from './deviceScale';
 import PlayerCard from './components/PlayerCard';
 import ChoreGrid from './components/ChoreGrid';
 import RewardGrid from './components/RewardGrid';
@@ -18,39 +20,107 @@ const HistoryTab = lazy(() => import('./components/HistoryTab'));
 const BountyBoard = lazy(() => import('./components/BountyBoard'));
 const DungeonMap = lazy(() => import('./components/DungeonMap'));
 const SetupWizard = lazy(() => import('./components/SetupWizard'));
+const DataManager = lazy(() => import('./components/DataManager'));
 
 const API = '/api';
+const DEVICE_SCALE_OPTIONS = [
+  { id: 'default', label: 'Use shared default' },
+  { id: 'mini',    label: 'Mini (100%)' },
+  { id: 'heroic',  label: 'Heroic (125%)' },
+  { id: 'epic',    label: 'Epic (150%)' },
+];
+
+// Single source of truth for the relative UI emphasis factor. Layout responds
+// proportionally through CSS variables (never browser zoom or transforms).
+function scaleFactorFor(scale) {
+  return scale === 'heroic' ? 1.25 : scale === 'epic' ? 1.5 : 1;
+}
+
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
+    onChange();
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else mq.removeListener(onChange);
+    };
+  }, [query]);
+  return matches;
+}
 
 function makeDefaultState(players) {
-  const zeros = Object.fromEntries(players.map(p => [p.id, 0]));
   return {
-    gold: { ...zeros },
-    xp: { ...zeros },
-    streaks: { ...zeros },
-    prestige: { ...zeros },
-    weeklyGold: { ...zeros },
-    badges: Object.fromEntries(players.map(p => [p.id, []])),
-    badgeProgress: Object.fromEntries(players.map(p => [p.id, { monsters_killed: 0, rewards_redeemed: 0, lucky_count: 0, penalty_free_days: 0 }])),
-    selectedTitles: {},
-    dailyDone: {},
-    weeklyDone: {},
-    monthlyDone: {},
+    ...defaultStateValues(players),
     weekKey: '',
     todayKey: '',
     monthKey: '',
-    history: [],
-    bounties: [],
-    monsterDamage: {},
-    monsterPenalties: {},
-    damageLog: {},
-    overkillCharge: { ...zeros },
-    storedPowerTokens: { ...zeros },
-    activePowerUps: {},
-    dungeonMaps: {},
   };
 }
 
-function applyAutoResets(raw, players, weekStartDay = 1, vacation = null) {
+function enabledPowerTokenChoices(powerUpSettings) {
+  const settings = powerUpSettings || {};
+  const enabled = POWER_TOKEN_CHOICES.filter(id => settings[id]?.enabled !== false);
+  return enabled.length ? enabled : POWER_TOKEN_CHOICES;
+}
+
+function powerUpCounts(state, player, activeChores, newStreak = 0) {
+  const playerChores = getChoresFor(player, activeChores);
+  const dailies = playerChores.filter(c => c.freq === 'daily');
+  const dailyDone = state.dailyDone || {};
+  const weeklyDone = state.weeklyDone || {};
+  const monthlyDone = state.monthlyDone || {};
+  const dailyChores = dailies.filter(c => dailyDone[choreDoneKey(c, player.id)]).length;
+  return {
+    dailyChores,
+    weeklyChores: playerChores.filter(c => c.freq === 'weekly' && weeklyDone[choreDoneKey(c, player.id)]).length,
+    monthlyChores: playerChores.filter(c => c.freq === 'monthly' && monthlyDone[choreDoneKey(c, player.id)]).length,
+    killStreak: newStreak || 0,
+    allDailiesDone: dailies.length > 0 && dailyChores >= dailies.length ? 1 : 0,
+  };
+}
+
+function applyPowerUpTriggers(state, player, activeChores, powerUpSettings, newStreak = 0) {
+  const settings = powerUpSettings || {};
+  const triggered = checkPowerUpTriggers(settings, powerUpCounts(state, player, activeChores, newStreak));
+  const granted = [];
+  const active = state.activePowerUps?.[player.id] || [];
+  const now = Date.now();
+  let activePowerUps = state.activePowerUps || {};
+  let forgedRewards = state.forgedRewards || [];
+
+  for (const id of triggered) {
+    const def = POWER_UPS.find(p => p.id === id);
+    if (!def || settings[id]?.enabled === false) continue;
+    if (def.effectType === 'instant') {
+      if (id === 'forge_reward') {
+        const reward = { id: `forged_${now}_${player.id}`, name: 'Forged Reward', icon: '🎁', cost: 0, desc: 'Free custom reward — pick anything!', who: 'all', forgedBy: player.name };
+        forgedRewards = [...forgedRewards, reward];
+        granted.push({ id, reward });
+      }
+      continue;
+    }
+    if (isPowerUpActive(activePowerUps, player.id, id)) continue;
+    const durationHours = settings[id]?.durationHours ?? 24;
+    if (durationHours <= 0) continue;
+    const activated = { id, activatedAt: now, durationHours };
+    activePowerUps = { ...activePowerUps, [player.id]: [...active, activated] };
+    active.push(activated);
+    granted.push({ id, activatedAt: now });
+  }
+  return {
+    state: { ...state, activePowerUps, forgedRewards },
+    granted,
+  };
+}
+
+function applyAutoResets(raw, players, weekStartDay = 1, vacation = null, powerUpSettings = null) {
   const state = { ...makeDefaultState(players), ...raw };
 
   // migrate old points field to gold
@@ -66,7 +136,8 @@ function applyAutoResets(raw, players, weekStartDay = 1, vacation = null) {
 
     if (yKey) {
       players.forEach(pl => {
-        const plLevel = getLevelFromXP(state.xp?.[pl.id] || 0).level;
+        const storedLevel = state.monsterLevel?.[pl.id]?.[yKey];
+        const plLevel = typeof storedLevel === 'number' ? storedLevel : getLevelFromXP(state.xp?.[pl.id] || 0).level;
         const m = dateSeededMonster(pl, yKey, plLevel);
         const dmg = (state.monsterDamage?.[pl.id]?.[yKey]) || 0;
         if (dmg >= m.maxHP) {
@@ -110,19 +181,26 @@ function applyAutoResets(raw, players, weekStartDay = 1, vacation = null) {
       }
     });
 
-    // Auto-activate stored power tokens at day reset
+    // Auto-activate stored power tokens at day reset (respect configured power-up settings)
     players.forEach(pl => {
       const tokens = state.storedPowerTokens?.[pl.id] || 0;
-      if (tokens > 0) {
-        const rewardId = POWER_TOKEN_CHOICES[Math.floor(Math.random() * POWER_TOKEN_CHOICES.length)];
-        const pu = POWER_UPS.find(p => p.id === rewardId);
-        if (pu) {
-          const existing = state.activePowerUps?.[pl.id] || [];
-          const activated = { id: rewardId, activatedAt: Date.now(), durationHours: pu.effectType === 'instant' ? 0 : 24 };
+      if (tokens <= 0) return;
+      const settings = powerUpSettings || {};
+      const enabledChoices = enabledPowerTokenChoices(settings);
+      const rewardId = enabledChoices[Math.floor(Math.random() * enabledChoices.length)];
+      const pu = rewardId ? POWER_UPS.find(p => p.id === rewardId) : null;
+      if (pu) {
+        const existing = state.activePowerUps?.[pl.id] || [];
+        const alreadyActive = existing.some(a => a.id === rewardId && (a.durationHours === 0 || Date.now() < a.activatedAt + a.durationHours * 3600000));
+        if (!alreadyActive) {
+          const cfg = settings[rewardId] || {};
+          const durationHours = pu.effectType === 'instant' ? 0 : (cfg.durationHours ?? 24);
+          const activated = { id: rewardId, activatedAt: Date.now(), durationHours };
           state.activePowerUps = { ...(state.activePowerUps || {}), [pl.id]: [...existing, activated] };
-          state.storedPowerTokens = { ...(state.storedPowerTokens || {}), [pl.id]: tokens - 1 };
+          state.history = [...(state.history || []), { type: 'powerup', player: pl.name, playerId: pl.id, name: pu.name, icon: pu.icon, ts: Date.now() }];
         }
       }
+      state.storedPowerTokens = { ...(state.storedPowerTokens || {}), [pl.id]: Math.max(0, tokens - 1) };
     });
 
     // Clean up expired power-ups
@@ -133,13 +211,28 @@ function applyAutoResets(raw, players, weekStartDay = 1, vacation = null) {
     state.todayKey = todayKey();
     state.damageLog = {};
     state.overkillCharge = { ...zeros, ...(state.overkillCharge || {}) };
+    // Snapshot monster levels for yesterday (if needed) and today for stable evaluation
+    state.monsterLevel = { ...(state.monsterLevel || {}) };
+    players.forEach(pl => {
+      const levels = { ...(state.monsterLevel[pl.id] || {}) };
+      if (yKey && typeof levels[yKey] !== 'number') {
+        levels[yKey] = getLevelFromXP(state.xp?.[pl.id] || 0).level;
+      }
+      if (typeof levels[state.todayKey] !== 'number') {
+        levels[state.todayKey] = getLevelFromXP(state.xp?.[pl.id] || 0).level;
+      }
+      state.monsterLevel[pl.id] = levels;
+    });
     // Dungeon persists — just grant daily bonus moves instead of resetting
     if (!state.dungeonMaps) state.dungeonMaps = {};
     players.forEach(pl => {
       const dm = state.dungeonMaps[pl.id];
       const bonusMoves = 5 + Math.floor(Math.random() * 6);
       if (dm?.grid) {
-        state.dungeonMaps[pl.id] = { ...dm, pendingMoves: (dm.pendingMoves || 0) + bonusMoves, dayKey: state.todayKey };
+        const floors = { ...(dm.floors || {}) };
+        const next = { ...dm, pendingMoves: (dm.pendingMoves || 0) + bonusMoves, dayKey: state.todayKey, floors };
+        floors[next.floor || 1] = { ...(floors[next.floor || 1] || {}), grid: next.grid, pos: next.pos, startPos: next.startPos, stairsUpPos: next.stairsUpPos, stairsDownPos: next.stairsDownPos, keyPos: next.keyPos, chestPos: next.chestPos, explored: [...(next.explored || [])], activeMonster: next.activeMonster || null, hasKey: !!next.hasKey, lockedChestOpened: !!next.lockedChestOpened };
+        state.dungeonMaps[pl.id] = next;
       } else {
         state.dungeonMaps[pl.id] = { ...initDungeonMap(state.todayKey, 1), pendingMoves: bonusMoves };
       }
@@ -160,13 +253,22 @@ function applyAutoResets(raw, players, weekStartDay = 1, vacation = null) {
     changed = true;
   }
 
-  // Ensure all players have a valid BSP-grid dungeon map
+  // Ensure all players have a valid BSP-grid dungeon map (and floor snapshot)
   if (!state.dungeonMaps) state.dungeonMaps = {};
   players.forEach(pl => {
     const dm = state.dungeonMaps[pl.id];
     if (!dm || !dm.grid) {
       const startMoves = 5 + Math.floor(Math.random() * 6);
       state.dungeonMaps[pl.id] = { ...initDungeonMap(state.todayKey || todayKey(), 1), pendingMoves: startMoves };
+      changed = true;
+    } else if (!dm.floors || !dm.floors[dm.floor || 1]) {
+      const floors = { ...(dm.floors || {}) };
+      floors[dm.floor || 1] = {
+        grid: dm.grid, pos: dm.pos, startPos: dm.startPos, stairsUpPos: dm.stairsUpPos, stairsDownPos: dm.stairsDownPos,
+        keyPos: dm.keyPos, chestPos: dm.chestPos, explored: [...(dm.explored || [])], activeMonster: dm.activeMonster || null,
+        hasKey: !!dm.hasKey, lockedChestOpened: !!dm.lockedChestOpened,
+      };
+      state.dungeonMaps[pl.id] = { ...dm, floors };
       changed = true;
     }
   });
@@ -175,9 +277,10 @@ function applyAutoResets(raw, players, weekStartDay = 1, vacation = null) {
 }
 
 // Pick a projected overkill reward (deterministic per player+day)
-function getProjectedOverkillReward(playerId) {
+function getProjectedOverkillReward(playerId, powerUpSettings) {
+  const choices = enabledPowerTokenChoices(powerUpSettings);
   const hash = `${playerId}${todayKey()}`.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
-  return POWER_TOKEN_CHOICES[hash % POWER_TOKEN_CHOICES.length];
+  return choices[hash % choices.length];
 }
 
 function PinModal({ adminPin, onSuccess, onCancel }) {
@@ -188,9 +291,9 @@ function PinModal({ adminPin, onSuccess, onCancel }) {
     else { setError(true); setPin(''); }
   }
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(5,5,18,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300 }}>
-      <div style={{ background: '#13132a', border: '2px solid #3a3a6e', borderRadius: 4, padding: 28, minWidth: 240, textAlign: 'center' }}>
-        <div style={{ color: '#f5c870', fontSize: 14, marginBottom: 16, letterSpacing: 1 }}>ADMIN PIN</div>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(5,5,18,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left))', zIndex: 300 }}>
+      <div style={{ background: '#13132a', border: '2px solid #3a3a6e', borderRadius: 4, padding: 'clamp(16px, 3vw, 28px)', width: 'min(360px, 100%)', textAlign: 'center' }}>
+        <div style={{ color: '#f5c870', fontSize: 'var(--fs-md)', marginBottom: 'var(--sp-lg)', letterSpacing: 1 }}>ADMIN PIN</div>
         <input
           type="password"
           inputMode="numeric"
@@ -199,13 +302,13 @@ function PinModal({ adminPin, onSuccess, onCancel }) {
           onChange={e => { setPin(e.target.value.replace(/\D/g, '')); setError(false); }}
           onKeyDown={e => e.key === 'Enter' && check()}
           autoFocus
-          style={{ background: '#0d0d20', border: `1px solid ${error ? '#8a3a3a' : '#3a3a6e'}`, color: '#c8d0e0', padding: '8px 12px', fontSize: 20, width: '100%', boxSizing: 'border-box', textAlign: 'center', letterSpacing: 8, marginBottom: 8 }}
+          style={{ background: '#0d0d20', border: `1px solid ${error ? '#8a3a3a' : '#3a3a6e'}`, color: '#c8d0e0', padding: '8px 12px', fontSize: 'var(--fs-xl)', width: '100%', minHeight: 'var(--touch-min)', boxSizing: 'border-box', textAlign: 'center', letterSpacing: 8, marginBottom: 8 }}
           placeholder="••••"
         />
-        {error && <div style={{ color: '#c08080', fontSize: 11, marginBottom: 8 }}>Incorrect PIN</div>}
-        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-          <button style={{ flex: 1, background: '#2a2a4e', border: '1px solid #4a4a7e', color: '#c8d0e0', padding: 8, cursor: 'pointer', fontSize: 12 }} onClick={onCancel}>Cancel</button>
-          <button style={{ flex: 1, background: '#4a3a0a', border: '1px solid #f5c870', color: '#f5c870', padding: 8, cursor: 'pointer', fontSize: 12 }} onClick={check}>Unlock</button>
+        {error && <div style={{ color: '#c08080', fontSize: 'var(--fs-xs)', marginBottom: 8 }}>Incorrect PIN</div>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 'var(--sp-lg)' }}>
+          <button style={{ flex: 1, background: '#2a2a4e', border: '1px solid #4a4a7e', color: '#c8d0e0', padding: 8, minHeight: 'var(--touch-min)', cursor: 'pointer', fontSize: 'var(--fs-sm)', touchAction: 'manipulation' }} onClick={onCancel}>Cancel</button>
+          <button style={{ flex: 1, background: '#4a3a0a', border: '1px solid #f5c870', color: '#f5c870', padding: 8, minHeight: 'var(--touch-min)', cursor: 'pointer', fontSize: 'var(--fs-sm)', touchAction: 'manipulation' }} onClick={check}>Unlock</button>
         </div>
       </div>
     </div>
@@ -226,6 +329,10 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [muted, setMutedState] = useState(isMuted());
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scaleMenuOpen, setScaleMenuOpen] = useState(false);
+  const [dataModalTab, setDataModalTab] = useState(null);
+  const [deviceScale, setDeviceScale] = useState(getDeviceScale);
+  const isNarrow = useMediaQuery('(max-width: 1200px)');
   const [adminUnlocked, setAdminUnlocked] = useState(() => sessionStorage.getItem('adminUnlocked') === '1');
   const [pinPrompt, setPinPrompt] = useState(null);
   const lastActionAt = useRef(0);
@@ -236,15 +343,17 @@ export default function App() {
   const players = config?.players ?? [];
 
   // Focused-device view: keep myPlayerId valid and auto-select on load.
+  // Wait for config before validating, otherwise the first render (config
+  // still null → players []) would clear a valid saved player.
   useEffect(() => {
-    if (!myPlayerId) return;
+    if (!config || !myPlayerId) return;
     if (players.find(p => p.id === myPlayerId)) {
       setSelected(myPlayerId);
     } else {
       localStorage.removeItem('myPlayerId');
       setMyPlayerId(null);
     }
-  }, [myPlayerId, players]);
+  }, [config, myPlayerId, players]);
 
   const setMyPlayer = useCallback((id) => {
     localStorage.setItem('myPlayerId', id);
@@ -269,22 +378,12 @@ export default function App() {
     return [...base, ...(config.customRewards ?? [])];
   }, [config]);
 
-  const activeChores = useMemo(() => {
-    if (!config) return [];
-    const todayIsWeekend = [0, 6].includes(new Date().getDay());
-    const isVisibleDay = (c) => {
-      if (c.freq !== 'daily') return true;
-      const days = c.days ?? 'both';
-      return days === 'both' || (days === 'weekday' && !todayIsWeekend) || (days === 'weekend' && todayIsWeekend);
-    };
-    const enabled = new Set(config.enabledChores ?? []);
-    const overrides = config.choreOverrides ?? {};
-    const base = ALL_CHORES
-      .filter(c => enabled.has(c.id))
-      .map(c => overrides[c.id] ? { ...c, ...overrides[c.id] } : c)
-      .filter(isVisibleDay);
-    return [...base, ...(config.customChores ?? []).map(c => overrides[c.id] ? { ...c, ...overrides[c.id] } : c).filter(isVisibleDay)];
-  }, [config]);
+  const allActiveRewards = useMemo(
+    () => [...activeRewards, ...(serverState?.forgedRewards ?? [])],
+    [activeRewards, serverState?.forgedRewards]
+  );
+
+  const activeChores = useMemo(() => buildActiveChores(config), [config]);
 
   const bonusChoreId = useMemo(() => {
     if (!activeChores.length) return null;
@@ -334,7 +433,7 @@ export default function App() {
 
         const stateRes = await fetch(`${API}/state`);
         const fetched = await stateRes.json();
-        const { state: after, changed, penaltyMsgs } = applyAutoResets(fetched, cfg.players, cfg.weekStartDay ?? 1, cfg.vacation);
+        const { state: after, changed, penaltyMsgs } = applyAutoResets(fetched, cfg.players, cfg.weekStartDay ?? 1, cfg.vacation, cfg.powerUpSettings || null);
 
         if (changed) {
           await fetch(`${API}/state`, {
@@ -371,13 +470,13 @@ export default function App() {
         && fetched.monthKey === monthKey();
       if (text === lastRawRef.current && datesCurrent) return;
       lastRawRef.current = text;
-      const { state: after, changed } = applyAutoResets(fetched, players, wsd, config?.vacation);
+      const { state: after, changed } = applyAutoResets(fetched, players, wsd, config?.vacation, config?.powerUpSettings || null);
       if (changed) await saveState(after);
       setServerState(after);
     } catch (e) {
       console.error('Poll failed', e);
     }
-  }, [players, saveState, config?.weekStartDay, config?.vacation]);
+  }, [players, saveState, config?.weekStartDay, config?.vacation, config?.powerUpSettings]);
 
   useEffect(() => {
     if (!config) return;
@@ -410,7 +509,9 @@ export default function App() {
     const tKey = todayKey();
     const playerXpForMonster = serverState.xp?.[selected] || 0;
     const playerLevelForMonster = getLevelFromXP(playerXpForMonster).level;
-    const m = dateSeededMonster(player, tKey, playerLevelForMonster);
+    // Lock monster level for this day so rollover/undo uses the same monster.
+    const lockedLevel = serverState.monsterLevel?.[selected]?.[tKey] ?? playerLevelForMonster;
+    const m = dateSeededMonster(player, tKey, lockedLevel);
     const totalDmg = (serverState.monsterDamage?.[selected]?.[tKey]) || 0;
     const monsterAlreadyDefeated = totalDmg >= m.maxHP;
 
@@ -445,16 +546,32 @@ export default function App() {
       const finalCharge = tokenEarned ? newCharge - OVERKILL_CHARGE_GOAL : newCharge;
       const prevTokens = serverState.storedPowerTokens?.[selected] || 0;
       const newTokens = tokenEarned ? Math.min(POWER_TOKEN_CAP, prevTokens + 1) : prevTokens;
-
-      const newState = {
+      const historyEntries = [{ type: 'chore', player: player.name, playerId: selected, name: chore.name, pts: actualPts, overkill: true, ts: now }];
+      let newState = {
         ...serverState,
         [storeKey]: { ...store, [doneKey]: selected },
+        monsterLevel: { ...(serverState.monsterLevel || {}), [selected]: { ...(serverState.monsterLevel?.[selected] || {}), [tKey]: lockedLevel } },
         overkillCharge: { ...(serverState.overkillCharge || {}), [selected]: finalCharge },
         storedPowerTokens: { ...(serverState.storedPowerTokens || {}), [selected]: newTokens },
-        history: [...(serverState.history || []), { type: 'chore', player: player.name, playerId: selected, name: chore.name, pts: actualPts, overkill: true, ts: Date.now() }],
+        history: [...(serverState.history || []), ...historyEntries],
         damageLog: {
           ...(serverState.damageLog || {}),
           [selected]: { ...((serverState.damageLog || {})[selected] || {}), [doneKey]: { pts: actualPts, overkill: true } },
+        },
+      };
+      const puResult = applyPowerUpTriggers(newState, player, activeChores, config?.powerUpSettings, serverState.streaks?.[selected] || 0);
+      newState = puResult.state;
+      historyEntries.push(...puResult.granted.map(g => ({ type: 'powerup', player: player.name, playerId: selected, name: POWER_UPS.find(p => p.id === g.id)?.name || g.id, ts: now })));
+      newState.history = [...(serverState.history || []), ...historyEntries];
+      newState.damageLog[selected][doneKey] = {
+        pts: actualPts,
+        overkill: true,
+        undo: {
+          historyStart: (serverState.history || []).length,
+          prevCharge,
+          prevTokens,
+          tokenEarned,
+          grantedPowerUps: puResult.granted,
         },
       };
       await updateState(newState);
@@ -515,9 +632,8 @@ export default function App() {
           newDungeonMaps = { ...newDungeonMaps, [selected]: { ...dungeonMap, activeMonster: { ...dm, currentHP: newMonsterHP }, pendingMoves: (dungeonMap.pendingMoves || 0) + 1 } };
         }
       } else if (dungeonMap.activeMonster) {
-        dungeonGoldBonus = dungeonMap.activeMonster.gold ?? 0;
-        dungeonKillName = dungeonMap.activeMonster.name;
-        newDungeonMaps = { ...newDungeonMaps, [selected]: { ...dungeonMap, activeMonster: null, pendingMoves: (dungeonMap.pendingMoves || 0) + 3 } };
+        // Stale/dead monster with no HP: clean up without paying a reward again.
+        newDungeonMaps = { ...newDungeonMaps, [selected]: { ...dungeonMap, activeMonster: null } };
       } else {
         newDungeonMaps = { ...newDungeonMaps, [selected]: { ...dungeonMap, pendingMoves: (dungeonMap.pendingMoves || 0) + 2 } };
       }
@@ -549,7 +665,13 @@ export default function App() {
       ...newBadgeIds.map(bid => { const b = BADGES.find(x => x.id === bid); return { type: 'badge', player: player.name, playerId: selected, name: b?.name || bid, icon: b?.icon || '🏅', ts: Date.now() }; }),
     ];
 
-    const newState = {
+    const historyStart = (serverState.history || []).length;
+    const dungeonUndo = dungeonMap ? {
+      pendingMoves: dungeonMap.pendingMoves || 0,
+      activeMonster: dungeonMap.activeMonster || null,
+      killedPos: dungeonMap.activeMonster?.pos || null,
+    } : null;
+    let newState = {
       ...serverState,
       [storeKey]: { ...store, [doneKey]: selected },
       gold: { ...serverState.gold, [selected]: newGoldTotal },
@@ -557,6 +679,7 @@ export default function App() {
       weeklyGold: { ...(serverState.weeklyGold || {}), [selected]: (serverState.weeklyGold?.[selected] || 0) + totalGoldGain + lootGold },
       badges: { ...(serverState.badges || {}), [selected]: [...currentBadges, ...newBadgeIds] },
       badgeProgress: { ...(serverState.badgeProgress || {}), [selected]: newProg },
+      monsterLevel: { ...(serverState.monsterLevel || {}), [selected]: { ...(serverState.monsterLevel?.[selected] || {}), [tKey]: lockedLevel } },
       history: [...(serverState.history || []), ...historyEntries],
       monsterDamage: {
         ...serverState.monsterDamage,
@@ -564,19 +687,44 @@ export default function App() {
       },
       damageLog: {
         ...(serverState.damageLog || {}),
-        [selected]: { ...((serverState.damageLog || {})[selected] || {}), [doneKey]: { pts: actualPts, overkill: false } },
+        [selected]: { ...((serverState.damageLog || {})[selected] || {}) },
       },
       dungeonMaps: newDungeonMaps,
     };
 
+    const puResult = applyPowerUpTriggers(newState, player, activeChores, config?.powerUpSettings, currentStreak);
+    newState = puResult.state;
+    historyEntries.push(...puResult.granted.map(g => ({
+      type: 'powerup', player: player.name, playerId: selected,
+      name: POWER_UPS.find(p => p.id === g.id)?.name || g.id, ts: now,
+    })));
+    if (puResult.granted.length) {
+      newState.history = [...(serverState.history || []), ...historyEntries];
+    }
+    newState.damageLog[selected][doneKey] = {
+      pts: actualPts,
+      overkill: false,
+      undo: {
+        historyStart,
+        prevGold: serverState.gold[selected] || 0,
+        prevXp: playerXp,
+        prevWeeklyGold: serverState.weeklyGold?.[selected] || 0,
+        prevBadges: currentBadges,
+        prevBadgeProgress: prog,
+        prevDmg: totalDmg,
+        dungeonUndo,
+        grantedPowerUps: puResult.granted,
+      },
+    };
+
     await updateState(newState);
-    setLastHits(prev => ({ ...prev, [selected]: { pts: actualPts, ts: Date.now(), crit: isCrit } }));
+    setLastHits(prev => ({ ...prev, [selected]: { pts: actualPts, ts: now, crit: isCrit } }));
 
     if (isCrit && !justKilled) playCrit();
     else if (justKilled) {
       playKill();
       const allDone = players.every(pl => {
-        const plLvl = getLevelFromXP(newState.xp?.[pl.id] || 0).level;
+        const plLvl = newState.monsterLevel?.[pl.id]?.[tKey] ?? getLevelFromXP(newState.xp?.[pl.id] || 0).level;
         const plM = dateSeededMonster(pl, tKey, plLvl);
         const plDmg = (newState.monsterDamage?.[pl.id]?.[tKey]) || 0;
         return plDmg >= plM.maxHP;
@@ -614,10 +762,11 @@ export default function App() {
     const player = players.find(p => p.id === selected);
     const tKey = todayKey();
 
-    // Look up actual pts from damageLog (handles crit/combo accurately)
+    // Look up actual pts and the recorded undo delta from damageLog
     const logEntry = serverState.damageLog?.[selected]?.[doneKey];
     const wasOverkill = typeof logEntry === 'object' ? !!logEntry.overkill : false;
     const actualPts = typeof logEntry === 'object' ? logEntry.pts : (logEntry ?? chore.pts);
+    const undo = typeof logEntry === 'object' ? logEntry.undo : null;
 
     const updatedStore = { ...store };
     delete updatedStore[doneKey];
@@ -628,39 +777,73 @@ export default function App() {
       delete newDamageLog[selected][doneKey];
     }
 
-    if (wasOverkill) {
-      // Revert overkill charge (can't revert earned tokens)
+    let newState;
+    if (undo) {
+      newState = { ...serverState, [storeKey]: updatedStore, damageLog: newDamageLog };
+      if (undo.historyStart != null) newState.history = (serverState.history || []).slice(0, undo.historyStart);
+      if (undo.prevGold != null) newState.gold = { ...serverState.gold, [selected]: Math.max(0, undo.prevGold) };
+      if (undo.prevXp != null) newState.xp = { ...serverState.xp, [selected]: undo.prevXp };
+      if (undo.prevWeeklyGold != null) newState.weeklyGold = { ...(serverState.weeklyGold || {}), [selected]: undo.prevWeeklyGold };
+      if (undo.prevBadges) newState.badges = { ...(serverState.badges || {}), [selected]: undo.prevBadges };
+      if (undo.prevBadgeProgress) newState.badgeProgress = { ...(serverState.badgeProgress || {}), [selected]: undo.prevBadgeProgress };
+      if (undo.prevDmg != null) {
+        newState.monsterDamage = { ...(serverState.monsterDamage || {}), [selected]: { ...(serverState.monsterDamage?.[selected] || {}), [tKey]: undo.prevDmg } };
+      }
+      if (undo.prevCharge != null) newState.overkillCharge = { ...(serverState.overkillCharge || {}), [selected]: undo.prevCharge };
+      if (undo.tokenEarned) {
+        newState.storedPowerTokens = { ...(serverState.storedPowerTokens || {}), [selected]: Math.max(0, (serverState.storedPowerTokens?.[selected] || 0) - 1) };
+      }
+      if (undo.dungeonUndo) {
+        const dm = serverState.dungeonMaps?.[selected];
+        if (dm) {
+          const grid = dm.grid.map(row => [...row]);
+          if (undo.dungeonUndo.killedPos) grid[undo.dungeonUndo.killedPos[1]][undo.dungeonUndo.killedPos[0]] = 'monster';
+          const updatedDm = { ...dm, grid, pendingMoves: undo.dungeonUndo.pendingMoves, activeMonster: undo.dungeonUndo.activeMonster };
+          const floors = { ...(dm.floors || {}) };
+          floors[updatedDm.floor || 1] = { ...(floors[updatedDm.floor || 1] || {}), grid, activeMonster: updatedDm.activeMonster };
+          newState.dungeonMaps = { ...(serverState.dungeonMaps || {}), [selected]: { ...updatedDm, floors } };
+        }
+      }
+      if (undo.grantedPowerUps?.length) {
+        let activePowerUps = serverState.activePowerUps || {};
+        let forgedRewards = serverState.forgedRewards || [];
+        for (const g of undo.grantedPowerUps) {
+          if (g.reward) forgedRewards = forgedRewards.filter(r => r.id !== g.reward.id);
+          else if (g.activatedAt != null) {
+            activePowerUps = { ...activePowerUps, [selected]: (activePowerUps[selected] || []).filter(p => !(p.id === g.id && p.activatedAt === g.activatedAt)) };
+          }
+        }
+        newState.activePowerUps = activePowerUps;
+        newState.forgedRewards = forgedRewards;
+      }
+    } else if (wasOverkill) {
       const prevCharge = serverState.overkillCharge?.[selected] || 0;
-      const newState = {
+      newState = {
         ...serverState,
         [storeKey]: updatedStore,
         overkillCharge: { ...(serverState.overkillCharge || {}), [selected]: Math.max(0, prevCharge - 1) },
         damageLog: newDamageLog,
       };
-      await updateState(newState);
-      playUndo();
-      showToast(`${player.name} undid: ${chore.name}`);
-      return;
+    } else {
+      // Legacy log entry without undo metadata: approximate rollback
+      const unclaimLevel = serverState.monsterLevel?.[selected]?.[tKey] ?? getLevelFromXP(serverState.xp?.[selected] || 0).level;
+      const m = dateSeededMonster(player, tKey, unclaimLevel);
+      const prevDmg = (serverState.monsterDamage?.[selected]?.[tKey]) || 0;
+      const newDmg = Math.max(0, prevDmg - actualPts);
+      const wasKillShot = prevDmg >= m.maxHP && newDmg < m.maxHP;
+      newState = {
+        ...serverState,
+        [storeKey]: updatedStore,
+        gold: wasKillShot
+          ? { ...serverState.gold, [selected]: Math.max(0, (serverState.gold[selected] || 0) - m.gold) }
+          : serverState.gold,
+        monsterDamage: {
+          ...serverState.monsterDamage,
+          [selected]: { ...(serverState.monsterDamage?.[selected] || {}), [tKey]: newDmg },
+        },
+        damageLog: newDamageLog,
+      };
     }
-
-    const unclaimLevel = getLevelFromXP(serverState.xp?.[selected] || 0).level;
-    const m = dateSeededMonster(player, tKey, unclaimLevel);
-    const prevDmg = (serverState.monsterDamage?.[selected]?.[tKey]) || 0;
-    const newDmg = Math.max(0, prevDmg - actualPts);
-    const wasKillShot = prevDmg >= m.maxHP && newDmg < m.maxHP;
-
-    const newState = {
-      ...serverState,
-      [storeKey]: updatedStore,
-      gold: wasKillShot
-        ? { ...serverState.gold, [selected]: Math.max(0, (serverState.gold[selected] || 0) - m.gold) }
-        : serverState.gold,
-      monsterDamage: {
-        ...serverState.monsterDamage,
-        [selected]: { ...(serverState.monsterDamage?.[selected] || {}), [tKey]: newDmg },
-      },
-      damageLog: newDamageLog,
-    };
 
     await updateState(newState);
     playUndo();
@@ -669,7 +852,7 @@ export default function App() {
 
   const redeemReward = useCallback(async (rewardId) => {
     if (!selected || !serverState) return;
-    const reward = activeRewards.find(r => r.id === rewardId);
+    const reward = allActiveRewards.find(r => r.id === rewardId);
     const player = players.find(p => p.id === selected);
     const gold = serverState.gold[selected] || 0;
     if (gold < reward.cost) return;
@@ -693,13 +876,14 @@ export default function App() {
       badgeProgress: { ...(serverState.badgeProgress || {}), [selected]: newProg },
       badges: { ...(serverState.badges || {}), [selected]: [...currentBadges, ...newBadgeIds] },
       history: [...(serverState.history || []), { type: 'reward', player: player.name, playerId: selected, name: reward.name, pts: reward.cost, ts: Date.now() }],
+      ...(reward.forgedBy ? { forgedRewards: (serverState.forgedRewards || []).filter(r => r.id !== reward.id) } : {}),
     };
 
     await updateState(newState);
     playRedeem();
     const badgeTag = newBadgeIds.length ? ` 🏅 ${BADGES.find(b => b.id === newBadgeIds[0])?.name}!` : '';
     showToast(`${player.name} redeemed: ${reward.name}!${badgeTag}`);
-  }, [selected, serverState, players, activeRewards, updateState, showToast]);
+  }, [selected, serverState, players, allActiveRewards, updateState, showToast]);
 
   const handlePrestige = useCallback(async (playerId) => {
     if (!serverState) return;
@@ -735,12 +919,13 @@ export default function App() {
     if (!selected || !serverState) return;
     const player = players.find(p => p.id === selected);
     const playerGold = serverState.gold[selected] || 0;
-    if (playerGold < gold) return;
+    const rewardGold = Number(gold);
+    if (!Number.isInteger(rewardGold) || rewardGold < 1 || playerGold < rewardGold) return;
     const bounty = {
       id: `bounty_${Date.now()}`,
       title,
       icon,
-      gold,
+      gold: rewardGold,
       createdBy: selected,
       assignedTo: assignedTo || null,
       createdAt: Date.now(),
@@ -749,18 +934,20 @@ export default function App() {
     };
     const newState = {
       ...serverState,
-      gold: { ...serverState.gold, [selected]: playerGold - gold },
+      gold: { ...serverState.gold, [selected]: playerGold - rewardGold },
       bounties: [...(serverState.bounties || []), bounty],
-      history: [...(serverState.history || []), { type: 'bounty_post', player: player.name, playerId: selected, name: title, pts: gold, ts: Date.now() }],
+      history: [...(serverState.history || []), { type: 'bounty_post', player: player.name, playerId: selected, name: title, pts: rewardGold, ts: Date.now() }],
     };
     await updateState(newState);
-    showToast(`${player.name} posted: ${title} (${gold}g offered)`);
+    showToast(`${player.name} posted: ${title} (${rewardGold}g offered)`);
   }, [selected, serverState, players, updateState, showToast]);
 
   const claimBounty = useCallback(async (bountyId) => {
     if (!selected || !serverState) return;
     const bounty = (serverState.bounties || []).find(b => b.id === bountyId);
     if (!bounty || bounty.completedAt) return;
+    if (bounty.createdBy === selected) return;
+    if (bounty.assignedTo && bounty.assignedTo !== selected) return;
     const player = players.find(p => p.id === selected);
     const newState = {
       ...serverState,
@@ -831,70 +1018,40 @@ export default function App() {
       overkillCharge: { ...zeros },
       storedPowerTokens: { ...zeros },
       activePowerUps: {},
+      forgedRewards: [],
+      monsterLevel: {},
     };
     await updateState(newState);
   }, [players, serverState, updateState]);
 
-  const exportSave = useCallback(() => {
-    if (!serverState || !config) return;
-    const backup = {
-      state: serverState,
-      config,
-      exportedAt: new Date().toISOString(),
-      version: '1.0',
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const date = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `questboard-backup-${date}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Save exported!');
-  }, [serverState, config, showToast]);
+  const openDataManager = useCallback((tab) => {
+    if (tab === 'import' || tab === 'reset') requireAdmin(() => setDataModalTab(tab));
+    else setDataModalTab(tab);
+  }, [requireAdmin]);
 
-  const importSave = useCallback(() => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json';
-    input.onchange = async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        const backup = JSON.parse(text);
-        if (!backup.state || !backup.config) {
-          showToast('Invalid backup file: missing state or config');
-          return;
-        }
-        if (!confirm('This will replace all current data. Continue?')) return;
-        await Promise.all([
-          fetch(`${API}/config`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(backup.config),
-          }),
-          fetch(`${API}/state`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(backup.state),
-          }),
-        ]);
-        setConfig(backup.config);
-        setServerState(backup.state);
-        showToast('Save imported!');
-      } catch (err) {
-        console.error('Import failed', err);
-        showToast('Import failed: invalid JSON file');
-      }
-    };
-    input.click();
-  }, [showToast]);
+  const applyData = useCallback(async ({ state: nextState, config: nextConfig }) => {
+    lastActionAt.current = Date.now();
+    lastRawRef.current = '';
+    if (nextConfig) {
+      await fetch(`${API}/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextConfig),
+      });
+      setConfig(nextConfig);
+    }
+    if (nextState) await updateState(nextState);
+  }, [updateState]);
+
+  const changeDeviceScale = useCallback((scale) => {
+    saveDeviceScale(scale);
+    setDeviceScale(scale);
+    setScaleMenuOpen(false);
+  }, []);
 
   const handleSetupComplete = useCallback(async (wizardConfig) => {
     const freshState = makeDefaultState(wizardConfig.players);
-    const { state: after } = applyAutoResets(freshState, wizardConfig.players, wizardConfig.weekStartDay ?? 1, wizardConfig.vacation);
+    const { state: after } = applyAutoResets(freshState, wizardConfig.players, wizardConfig.weekStartDay ?? 1, wizardConfig.vacation, wizardConfig.powerUpSettings || null);
     await Promise.all([
       fetch(`${API}/config`, {
         method: 'POST',
@@ -954,32 +1111,44 @@ export default function App() {
     document.body.classList.toggle('crt', enabled);
   }, [config?.crtEnabled]);
 
-  // UI scale: zoom the foreground content only, leaving the full-screen
-  // dungeon background + torches at true viewport size (zooming <body> scaled
-  // those too, breaking sprite/torch rendering at Heroic/Epic).
-  const uiZoom = config?.uiScale === 'heroic' ? 1.25
-               : config?.uiScale === 'epic'   ? 1.75
-               : 1;
+  // UI emphasis: feeds --ui-pref, which multiplies every proportional size
+  // (type, spacing, sprites, touch targets) in CSS. No browser zoom or global
+  // CSS transform, so layouts always fit the real viewport and the dungeon
+  // background + torches stay at true viewport size.
+  const effectiveScale = deviceScale === 'default' ? (config?.uiScale ?? 'mini') : deviceScale;
+  const uiPref = scaleFactorFor(effectiveScale);
 
-  // At Epic scale the full secondary toolbar (Sound/Settings/Reset/Export/
-  // Import) overflows the viewport, so collapse it into a hamburger menu.
-  const isEpic = config?.uiScale === 'epic';
-
-  // Close the header menu on any outside click / Escape.
   useEffect(() => {
-    if (!menuOpen) return;
+    document.documentElement.style.setProperty('--ui-pref', String(uiPref));
+  }, [uiPref]);
+
+  // Collapse the secondary toolbar into a hamburger menu at Epic emphasis or
+  // on narrow/portrait screens so header tabs never clip or overflow.
+  const compactHeader = effectiveScale === 'epic' || isNarrow;
+
+  // Keep device scale in sync if changed in another tab of this browser.
+  useEffect(() => {
+    const onStorage = (e) => { if (e.key === 'questboard_device_uiScale') setDeviceScale(getDeviceScale()); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // Close the header menus on any outside click / Escape.
+  useEffect(() => {
+    if (!menuOpen && !scaleMenuOpen) return;
     const close = (e) => {
       if (e.type === 'keydown' && e.key !== 'Escape') return;
       if (e.target.closest?.('.header-menu')) return;
       setMenuOpen(false);
+      setScaleMenuOpen(false);
     };
-    document.addEventListener('mousedown', close);
+    document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', close);
     return () => {
-      document.removeEventListener('mousedown', close);
+      document.removeEventListener('pointerdown', close);
       document.removeEventListener('keydown', close);
     };
-  }, [menuOpen]);
+  }, [menuOpen, scaleMenuOpen]);
 
   // Apply portrait orientation class on body
   useEffect(() => {
@@ -988,16 +1157,14 @@ export default function App() {
 
   if (loading) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', color: 'var(--text2)', fontSize: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', color: 'var(--text2)', fontSize: 'var(--fs-md)' }}>
         Loading…
       </div>
     );
   }
 
-  // NOTE: the setup/settings overlay is a full-screen `position: fixed` modal
-  // sized in `vh`. The `zoom` UI-scale wrapper multiplies `vh`, making the
-  // overlay taller than the viewport so its header/footer (close + save) become
-  // unreachable. Render these modals at true scale, outside the zoom wrapper.
+  // Setup/settings and data-manager overlays are full-screen fixed modals that
+  // own their internal scroll area and stay within the real viewport height.
   if (needsSetup) {
     return (
       <>
@@ -1020,6 +1187,29 @@ export default function App() {
             onCancel={() => setShowSettings(false)}
           />
         </Suspense>
+        {pinPrompt && <PinModal adminPin={config.adminPin} onSuccess={pinPrompt.onSuccess} onCancel={() => setPinPrompt(null)} />}
+      </>
+    );
+  }
+
+  if (dataModalTab && serverState) {
+    return (
+      <>
+        {(config?.animatedBg !== false) && <DungeonBackground />}
+        <Suspense fallback={null}>
+          <DataManager
+            key={dataModalTab}
+            initialTab={dataModalTab}
+            state={serverState}
+            config={config}
+            players={players}
+            onClose={() => setDataModalTab(null)}
+            onApply={applyData}
+            onAdminAction={requireAdmin}
+            showToast={showToast}
+          />
+        </Suspense>
+        {pinPrompt && <PinModal adminPin={config.adminPin} onSuccess={pinPrompt.onSuccess} onCancel={() => setPinPrompt(null)} />}
       </>
     );
   }
@@ -1031,7 +1221,6 @@ export default function App() {
     <>
     {(config?.animatedBg !== false) && <DungeonBackground />}
     <Torches />
-    <div style={{ zoom: uiZoom }}>
     <div className="board" style={{ position: 'relative', zIndex: 2 }}>
       <div className="header">
         <span className="title"><TileSprite tile={118} display={18} /> Questboard</span>
@@ -1052,7 +1241,7 @@ export default function App() {
             <TileSprite tile={116} display={14} /> History
           </button>
         </div>
-        {isEpic ? (
+        {compactHeader ? (
           <div className="header-menu">
             <button
               className="mute-btn menu-toggle"
@@ -1068,18 +1257,37 @@ export default function App() {
                 </button>
                 <button onClick={() => { setMenuOpen(false); requireAdmin(() => setShowSettings(true)); }}><TileSprite tile={65} display={14} /> Settings</button>
                 <button onClick={() => { setMenuOpen(false); requireAdmin(resetWeek); }}><TileSprite tile={56} display={14} /> Reset week</button>
-                <button onClick={() => { setMenuOpen(false); exportSave(); }}><TileSprite tile={91} display={14} /> Export Save</button>
-                <button onClick={() => { setMenuOpen(false); requireAdmin(importSave); }}><TileSprite tile={89} display={14} /> Import Save</button>
+                <button onClick={() => { setMenuOpen(false); openDataManager('export'); }}><TileSprite tile={91} display={14} /> Save Data</button>
+                <div className="header-dropdown-label header-dropdown-divider">THIS DEVICE SCALE</div>
+                {DEVICE_SCALE_OPTIONS.map(opt => (
+                  <button key={opt.id} onClick={() => { setMenuOpen(false); changeDeviceScale(opt.id); }}>
+                    {deviceScale === opt.id ? '✓ ' : '　'}{opt.label}
+                  </button>
+                ))}
               </div>
             )}
           </div>
         ) : (
           <>
             <button className="mute-btn" onClick={() => { const next = !muted; setMuted(next); setMutedState(next); }} title={muted ? 'Unmute sounds' : 'Mute sounds'}>{muted ? '\ud83d\udd07' : '\ud83d\udd0a'}</button>
+            <div className="header-menu">
+              <button className="reset-btn" onClick={() => { setScaleMenuOpen(o => !o); setMenuOpen(false); }} title="UI scale for this device only">
+                🔍 {effectiveScale}
+              </button>
+              {scaleMenuOpen && (
+                <div className="header-dropdown">
+                  <div className="header-dropdown-label">THIS DEVICE SCALE</div>
+                  {DEVICE_SCALE_OPTIONS.map(opt => (
+                    <button key={opt.id} onClick={() => changeDeviceScale(opt.id)}>
+                      {deviceScale === opt.id ? '✓ ' : '　'}{opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button className="reset-btn" onClick={() => requireAdmin(() => setShowSettings(true))}><TileSprite tile={65} display={12} /> Settings</button>
             <button className="reset-btn" onClick={() => requireAdmin(resetWeek)}><TileSprite tile={56} display={12} /> Reset week</button>
-            <button className="reset-btn" onClick={exportSave}><TileSprite tile={91} display={12} /> Export Save</button>
-            <button className="reset-btn" onClick={() => requireAdmin(importSave)}><TileSprite tile={89} display={12} /> Import Save</button>
+            <button className="reset-btn" onClick={() => openDataManager('export')}><TileSprite tile={91} display={12} /> Save Data</button>
           </>
         )}
       </div>
@@ -1094,6 +1302,7 @@ export default function App() {
             isSelected={selected === p.id}
             onClick={myPlayerId ? () => setSelected(p.id) : () => selectPlayer(p.id)}
             playerDamage={state.monsterDamage?.[p.id]}
+            monsterLevel={state.monsterLevel?.[p.id]?.[todayKey()]}
             lastHit={lastHits[p.id]}
             streak={state.streaks?.[p.id] || 0}
             prestige={state.prestige?.[p.id] || 0}
@@ -1103,7 +1312,7 @@ export default function App() {
             activePowerUps={getActivePowerUps(state.activePowerUps, p.id)}
             overkillCharge={state.overkillCharge?.[p.id] || 0}
             storedPowerTokens={state.storedPowerTokens?.[p.id] || 0}
-            projectedOverkillRewardId={getProjectedOverkillReward(p.id)}
+            projectedOverkillRewardId={getProjectedOverkillReward(p.id, config?.powerUpSettings)}
             onPrestige={handlePrestige}
             onSetMe={myPlayerId ? undefined : () => setMyPlayer(p.id)}
           />
@@ -1138,7 +1347,7 @@ export default function App() {
             ? <RewardGrid
                 player={selectedPlayer}
                 gold={state.gold[selected] || 0}
-                activeRewards={activeRewards}
+                activeRewards={allActiveRewards}
                 onRedeemReward={redeemReward}
               />
             : <div className="no-select">Select a hero above to browse the shop.</div>
@@ -1151,7 +1360,6 @@ export default function App() {
                 allPlayers={players}
                 allDungeonMaps={state.dungeonMaps}
                 onMove={(dx, dy) => handleDungeonMove(selected, dx, dy)}
-                cellSize={44}
               />
             : <div className="no-select">Select a hero above to explore the dungeon.</div>
         )}
@@ -1176,7 +1384,6 @@ export default function App() {
     </div>
     <div className="version-label">v{__APP_VERSION__}</div>
     {celebration && <Celebration onDismiss={() => setCelebration(false)} />}
-    </div>
     {pinPrompt && <PinModal adminPin={config.adminPin} onSuccess={pinPrompt.onSuccess} onCancel={() => setPinPrompt(null)} />}
     </>
   );
